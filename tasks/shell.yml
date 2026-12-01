@@ -8,7 +8,6 @@
       export PNPM_HOME={{ pnpm_home | quote }}
       export PATH="$HOME/.local/bin:$PNPM_HOME/bin:{{ homebrew_prefix }}/opt/libpq/bin:$PATH"
     create: true
-    mode: "0644"
   loop: [.zprofile, .zshrc, .bash_profile]
   when: ansible_facts['os_family'] == 'Darwin'
   tags: [always]
@@ -19,7 +18,6 @@
     marker: "# {mark} bashrc (managed by vm-setup)"
     block: '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"'
     create: true
-    mode: "0644"
   when: ansible_facts['os_family'] == 'Darwin'
   tags: [always]
 
@@ -33,7 +31,6 @@
       SAVEHIST=100000
       setopt APPEND_HISTORY SHARE_HISTORY HIST_IGNORE_ALL_DUPS HIST_IGNORE_SPACE
     create: true
-    mode: "0644"
   when: ansible_facts['os_family'] == 'Darwin'
 
 - name: Enable fzf key bindings in zsh
@@ -45,7 +42,6 @@
         source <(fzf --zsh)
       fi
     create: true
-    mode: "0644"
   when: ansible_facts['os_family'] == 'Darwin'
 
 - name: Enable zoxide in zsh
@@ -57,7 +53,6 @@
         eval "$(zoxide init zsh)"
       fi
     create: true
-    mode: "0644"
   when: ansible_facts['os_family'] == 'Darwin'
 
 - name: Keep a long bash history shared by all terminals
@@ -66,7 +61,6 @@
     regexp: "{{ item.regexp }}"
     line: "{{ item.line }}"
     create: true
-    mode: "0644"
   loop:
     - { regexp: "^HISTSIZE=", line: "HISTSIZE=100000" }
     - { regexp: "^HISTFILESIZE=", line: "HISTFILESIZE=100000" }
@@ -84,7 +78,6 @@
         . /usr/share/doc/fzf/examples/key-bindings.bash
       fi
     create: true
-    mode: "0644"
 
 - name: Enable zoxide in bash
   ansible.builtin.blockinfile:
@@ -95,7 +88,6 @@
         eval "$(zoxide init bash)"
       fi
     create: true
-    mode: "0644"
 
 - name: Set up Git LFS
   ansible.builtin.shell: git config --global --get filter.lfs.process || git lfs install --skip-repo

@@ -5,6 +5,7 @@ Ansible evaluates the real task conditions, tags and arguments, while a recordin
 action replaces system mutations. Real package/service tests run in CI containers.
 """
 
+import base64
 import json
 import os
 import shlex
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class Bootstrap(unittest.TestCase):
     def bootstrap(self, distro, *, installed=False, missing_git=False, password=False,
-                  arguments=(), root=False, success=True, brew_location="path",
+                  arguments=(), root=False, success=True, brew_location="path", sudo_ws_installed=False,
                   forwarded=("--tags", "dnf,gh", "-e", "upgrade=false")):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -48,6 +49,9 @@ class Bootstrap(unittest.TestCase):
                 "    output.write(json.dumps([name, *args]) + '\\n')\n"
                 "if name == 'sudo':\n"
                 "    if args == ['-k', '-n', 'true']: sys.exit(1)\n"
+                "    if args == ['--version'] and os.environ['TEST_DISTRO'] == 'ubuntu26':\n"
+                "        print('sudo-rs 0.2.13')\n"
+                "        sys.exit(0)\n"
                 "    if args == ['-v']: sys.exit(0)\n"
                 "    sys.exit(subprocess.call(args))\n"
                 "if name == 'curl':\n"
@@ -91,6 +95,13 @@ class Bootstrap(unittest.TestCase):
                 if distro == name:
                     marker.touch()
                 script = script.replace(f"/etc/{name}-release", str(marker))
+            os_release = base / "os-release"
+            os_release.write_text("ID=" + ("ubuntu" if distro == "ubuntu26" else distro) + "\n")
+            script = script.replace("/etc/os-release", str(os_release))
+            sudo_ws = base / "sudo.ws"
+            if sudo_ws_installed:
+                sudo_ws.symlink_to(binaries / "sudo")
+            script = script.replace("/usr/bin/sudo.ws", str(sudo_ws))
             bootstrap = base / "bootstrap.sh"
             bootstrap.write_text(script)
             result = subprocess.run(
@@ -128,6 +139,15 @@ class Bootstrap(unittest.TestCase):
         calls = self.bootstrap("fedora", password=True)
         self.assertIn(["sudo", "dnf", "install", "-y", "ansible-core", "git",
                        "/usr/bin/curl", "ca-certificates", "python3-libdnf5"], calls)
+        self.assertIn("--ask-become-pass", calls[-1])
+
+    def test_ubuntu26_installs_sudo_ws_when_sudo_rs_needs_a_password(self):
+        calls = self.bootstrap("ubuntu26", installed=True, password=True)
+        self.assertIn(["apt-get", "install", "-y", "sudo"], calls)
+        self.assertIn("--ask-become-pass", calls[-1])
+
+        calls = self.bootstrap("ubuntu26", installed=True, password=True, sudo_ws_installed=True)
+        self.assertFalse(any(call[0] == "apt-get" for call in calls))
         self.assertIn("--ask-become-pass", calls[-1])
 
     def test_existing_distribution_bootstraps(self):
@@ -202,6 +222,10 @@ class DistributionTasks(unittest.TestCase):
             "            return dict(changed=False, rc=0, stdout='\\n'.join(packages), stdout_lines=packages)\n"
             "        if arguments == 'colima status':\n"
             "            return dict(changed=False, rc=int(os.environ.get('TEST_COLIMA_RC', '0')))\n"
+            "        if arguments == 'systemctl is-active --quiet docker.service':\n"
+            "            return dict(changed=False, rc=int(os.environ['TEST_DOCKER_STATUS']))\n"
+            "        if self._task.args['module'] == 'ansible.builtin.slurp':\n"
+            "            return dict(changed=False, content=os.environ['TEST_DOCKER_DAEMON'])\n"
             "        if isinstance(arguments, dict) and arguments.get('path') == '/usr/bin/mtr':\n"
             "            return dict(changed=False, stat=dict(executable=os.environ['TEST_MTR_INSTALLED'] == '1'))\n"
             "        if isinstance(arguments, dict) and arguments.get('path') == '/usr/bin/rustup':\n"
@@ -262,6 +286,7 @@ class DistributionTasks(unittest.TestCase):
     def playbook(self, distro="Fedora", *, tags="dnf,snap,docker,gh,nvidia", success=True,
                  installed_rpms=(), architecture="x86_64", failure_message=None,
                  brew_installed=(), brew_outdated=None, colima_rc=0,
+                 docker_status=0, docker_daemon=None,
                  lazygit_installed=True, yq_installed=True, mtr_installed=False,
                  rustup_installed=False, release_installed=("actionlint", "dive"),
                  gather_facts=False, **variables):
@@ -292,6 +317,8 @@ class DistributionTasks(unittest.TestCase):
                      TEST_BREW_INSTALLED=json.dumps(brew_installed),
                      TEST_BREW_OUTDATED=json.dumps(brew_outdated or {}),
                      TEST_COLIMA_RC=str(colima_rc), HOMEBREW_PREFIX="",
+                     TEST_DOCKER_STATUS=str(docker_status),
+                     TEST_DOCKER_DAEMON=base64.b64encode(json.dumps(docker_daemon or {}).encode()).decode(),
                      TEST_LAZYGIT_INSTALLED="1" if lazygit_installed else "0",
                      TEST_YQ_INSTALLED="1" if yq_installed else "0",
                      TEST_MTR_INSTALLED="1" if mtr_installed else "0",
@@ -417,6 +444,12 @@ class DistributionTasks(unittest.TestCase):
                 self.assertIn("ufw", packages)
                 self.assertNotIn(package, packages)
 
+    def test_debian_chromium_respects_apt_exclusions(self):
+        calls = self.playbook("Debian", tags="apt", apt_packages_exclude=["chromium"])
+        packages = next(call["arguments"]["name"] for call in calls
+                        if call["name"] == "Install apt packages")
+        self.assertNotIn("chromium", packages)
+
     def test_system_rustup_supplies_rust_on_apt_and_pacman(self):
         systems = [("Ubuntu", "apt", "golang-go", {"rustc", "cargo"}),
                    ("Debian", "apt", "golang-go", {"rustc", "cargo"}),
@@ -479,6 +512,24 @@ class DistributionTasks(unittest.TestCase):
                 self.assertIn("Install NVIDIA Container Toolkit and nvtop", names)
                 urls = [call["arguments"]["url"] for call in calls if call["module"].endswith(".get_url")]
                 self.assertIn("https://developer.download.nvidia.com/compute/cuda/repos/fedora44/x86_64/cuda-fedora44.repo", urls)
+
+    def test_nvidia_runtime_restarts_only_running_docker(self):
+        for status in (0, 1, 3, 4):
+            with self.subTest(status=status):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook(tags="nvidia", docker_status=status,
+                                      docker_daemon={"labels": ["source=nvidia-container-runtime"]})
+                names = [call["name"] for call in calls]
+                self.assertIn("Register the NVIDIA runtime with Docker", names)
+                self.assertEqual("Restart Docker to load the NVIDIA runtime" in names, status == 0)
+
+    def test_existing_nvidia_runtime_keeps_docker_config(self):
+        calls = self.playbook(tags="nvidia", docker_daemon={
+            "runtimes": {"nvidia": {"path": "/opt/nvidia/bin/nvidia-container-runtime"}},
+        })
+        names = [call["name"] for call in calls]
+        self.assertNotIn("Register the NVIDIA runtime with Docker", names)
+        self.assertNotIn("Check whether Docker is running", names)
 
     def test_dnf_tag_is_isolated(self):
         calls = self.playbook(tags="dnf")
@@ -642,6 +693,44 @@ class DistributionTasks(unittest.TestCase):
     def test_unsupported_distribution_fails_before_installing(self):
         self.assertEqual(self.playbook("Rocky", success=False,
                                       failure_message="Only Ubuntu, Debian, Arch Linux, Fedora and macOS are supported"), [])
+
+
+class LocalTaskFiles(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="vm-setup-files-")
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name)
+
+    def playbook(self, task_file, *options, **variables):
+        play = self.base / "play.yml"
+        play.write_text(json.dumps([{
+            "hosts": "localhost",
+            "connection": "local",
+            "gather_facts": False,
+            "vars": dict(home=str(self.base), ansible_facts={"os_family": "Darwin"}, **variables),
+            "tasks": [{"ansible.builtin.import_tasks": str(ROOT / "tasks" / task_file)}],
+        }]))
+        result = subprocess.run(
+            ["ansible-playbook", "-i", "localhost,", str(play), *options],
+            env=dict(os.environ, ANSIBLE_HOME=str(self.base / "ansible"), ANSIBLE_NOCOLOR="1"),
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_nerd_fonts_on_a_clean_home_in_check_mode(self):
+        self.playbook("nerd_fonts.yml", "--check", nerd_fonts=["JetBrainsMono"], upgrade=False)
+        self.assertFalse((self.base / "Library").exists())
+
+    def test_shell_keeps_private_startup_files(self):
+        startup_files = [self.base / name for name in (".bashrc", ".bash_profile", ".zprofile", ".zshrc")]
+        for path in startup_files:
+            path.touch(mode=0o600)
+        self.playbook("shell.yml", homebrew_prefix=str(self.base / "homebrew"),
+                      pnpm_home=str(self.base / "pnpm"))
+        for path in startup_files:
+            with self.subTest(path=path.name):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertIn("managed by vm-setup", path.read_text())
 
 
 if __name__ == "__main__":

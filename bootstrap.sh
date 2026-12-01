@@ -20,7 +20,7 @@ remember() {
 
 main() {
   # The alternate array expansions below also work with macOS's Bash 3.2 and -u.
-  local pull_args=() sudo=() arg
+  local pull_args=() sudo=() apt_packages=() arg
   local system
   system="$(uname -s)"
 
@@ -58,7 +58,14 @@ main() {
     eval "$(brew shellenv)"
   elif [ "$(id -u)" -ne 0 ]; then
     sudo=(sudo)
-    sudo -k -n true 2>/dev/null || pull_args+=(--ask-become-pass)
+    if ! sudo -k -n true 2>/dev/null; then
+      pull_args+=(--ask-become-pass)
+      # Ubuntu's Ansible package can need sudo.ws to recognize the password prompt.
+      if [ ! -x /usr/bin/sudo.ws ] && grep -qx 'ID=ubuntu' /etc/os-release \
+        && sudo --version 2>/dev/null | grep -q '^sudo-rs '; then
+        apt_packages+=(sudo)
+      fi
+    fi
   fi
 
   if ! command -v ansible-pull >/dev/null || ! command -v git >/dev/null; then
@@ -69,10 +76,14 @@ main() {
     elif [ -e /etc/fedora-release ]; then
       ${sudo[@]+"${sudo[@]}"} dnf install -y ansible-core git /usr/bin/curl ca-certificates python3-libdnf5
     else
-      ${sudo[@]+"${sudo[@]}"} apt-get update
-      ${sudo[@]+"${sudo[@]}"} env DEBIAN_FRONTEND=noninteractive \
-        apt-get install -y ansible-core git curl ca-certificates
+      apt_packages+=(ansible-core git curl ca-certificates)
     fi
+  fi
+
+  if [ "${#apt_packages[@]}" -ne 0 ]; then
+    ${sudo[@]+"${sudo[@]}"} apt-get update
+    ${sudo[@]+"${sudo[@]}"} env DEBIAN_FRONTEND=noninteractive \
+      apt-get install -y "${apt_packages[@]}"
   fi
 
   ANSIBLE_HOST_PATTERN_MISMATCH=ignore \

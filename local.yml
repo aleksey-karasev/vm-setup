@@ -127,7 +127,6 @@
                 *) export PATH="$HOME/.local/bin:$PATH" ;;
               esac
             create: true
-            mode: "0644"
           tags: [always]
 
         - name: Install the vm-setup command

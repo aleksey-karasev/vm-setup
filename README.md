@@ -239,8 +239,10 @@ and those of the selected packages. Intel bottle availability varies by package.
 The full default Linux installation requires x86_64: draw.io's Snap is unavailable
 for ARM64. Fedora Atomic variants such as Silverblue are not supported.
 
-On Ubuntu 26.04 root tasks run through `sudo.ws`, because Ansible cannot read
-the password prompt of the default sudo-rs.
+On Ubuntu 26.04, bootstrap installs the traditional `sudo` package when
+sudo-rs requires a password and `sudo.ws` is missing. Root tasks use `sudo.ws`
+when available, including with Ansible builds that only recognize its password
+prompt.
 
 Bootstrap uses full Git checkouts to avoid an upstream Ansible shallow-fetch
 regression on repeated detached-commit runs.

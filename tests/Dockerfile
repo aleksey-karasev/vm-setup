@@ -28,7 +28,9 @@ RUN if [ -e /etc/arch-release ]; then \
     && useradd --create-home --uid "$USER_ID" --groups "$admin_group" --shell /bin/bash dev \
     && echo 'dev:vm-setup' | chpasswd
 
-RUN if [ -e /etc/dpkg/dpkg.cfg.d/excludes ]; then \
+# The privileged test container shares the Docker host's binfmt registrations.
+RUN systemctl mask systemd-binfmt.service \
+    && if [ -e /etc/dpkg/dpkg.cfg.d/excludes ]; then \
     echo 'path-include=/usr/share/doc/fzf/examples/*' >/etc/dpkg/dpkg.cfg.d/excludes-fzf; \
     fi
 
