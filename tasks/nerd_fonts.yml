@@ -13,6 +13,9 @@
         follow_redirects: none
         status_code: 302
       register: nerd_fonts_latest
+      until: nerd_fonts_latest is succeeded
+      retries: 3
+      delay: 5
 
     - name: Create font directories
       ansible.builtin.file:
@@ -21,25 +24,57 @@
         mode: "0755"
       loop: "{{ nerd_fonts }}"
 
-    - name: Download fonts
-      ansible.builtin.unarchive:
-        src: "https://github.com/ryanoasis/nerd-fonts/releases/download/{{ nerd_fonts_release }}/{{ item }}.tar.xz"
-        dest: "{{ nerd_fonts_dir }}/{{ item }}"
-        remote_src: true
-      loop: "{{ nerd_fonts }}"
-      when: installed_release == '' or (upgrade | bool and installed_release != nerd_fonts_release)
+    - name: Install missing or outdated fonts
       vars:
-        release_file: "{{ nerd_fonts_dir }}/{{ item }}/.release"
-        installed_release: "{{ lookup('ansible.builtin.file', release_file, errors='ignore') | default('', true) }}"
+        nerd_fonts_updated: "{{ nerd_fonts_download.results | rejectattr('skipped', 'defined') | map(attribute='item') | list }}"
+      block:
+        - name: Create a staging directory for Nerd Fonts
+          ansible.builtin.tempfile:
+            state: directory
+          register: nerd_fonts_stage
+          changed_when: false
 
-    - name: Record the installed release
-      ansible.builtin.copy:
-        content: "{{ nerd_fonts_release }}"
-        dest: "{{ nerd_fonts_dir }}/{{ item }}/.release"
-        mode: "0644"
-        force: "{{ upgrade | bool }}"
-      loop: "{{ nerd_fonts }}"
-      register: nerd_fonts_recorded
+        - name: Download font archives
+          ansible.builtin.get_url:
+            url: "https://github.com/ryanoasis/nerd-fonts/releases/download/{{ nerd_fonts_release }}/{{ item }}.tar.xz?vm_setup={{ nerd_fonts_stage.path | basename }}"
+            dest: "{{ nerd_fonts_stage.path }}/{{ item }}.tar.xz"
+            force: true
+            mode: "0600"
+            timeout: 30
+            headers:
+              Cache-Control: no-cache
+          loop: "{{ nerd_fonts }}"
+          when: installed_release == '' or (upgrade | bool and installed_release != nerd_fonts_release)
+          vars:
+            release_file: "{{ nerd_fonts_dir }}/{{ item }}/.release"
+            installed_release: "{{ lookup('ansible.builtin.file', release_file, errors='ignore') | default('', true) }}"
+          register: nerd_fonts_download
+          until: nerd_fonts_download is succeeded and (nerd_fonts_download.size | default(0) | int) > 0
+          retries: 3
+          delay: 5
+          changed_when: false
+
+        - name: Extract font archives
+          ansible.builtin.unarchive:
+            src: "{{ nerd_fonts_stage.path }}/{{ item }}.tar.xz"
+            dest: "{{ nerd_fonts_dir }}/{{ item }}"
+            remote_src: true
+          loop: "{{ nerd_fonts_updated }}"
+
+        - name: Record the installed release
+          ansible.builtin.copy:
+            content: "{{ nerd_fonts_release }}"
+            dest: "{{ nerd_fonts_dir }}/{{ item }}/.release"
+            mode: "0644"
+          loop: "{{ nerd_fonts_updated }}"
+          register: nerd_fonts_recorded
+      always:
+        - name: Remove the Nerd Fonts staging directory
+          ansible.builtin.file:
+            path: "{{ nerd_fonts_stage.path }}"
+            state: absent
+          when: nerd_fonts_stage.path is defined
+          changed_when: false
 
     - name: Rebuild the font cache
       ansible.builtin.command: fc-cache -f

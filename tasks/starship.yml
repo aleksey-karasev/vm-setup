@@ -1,11 +1,27 @@
 ---
 - name: Install or update starship
-  ansible.builtin.import_tasks: tool.yml
+  ansible.builtin.import_tasks: github_release.yml
   vars:
-    tool_name: starship
-    tool_bin: "{{ local_bin ~ '/starship' if ansible_facts['os_family'] == 'Darwin' else '/usr/local/bin/starship' }}"
-    tool_install: "curl -sS https://starship.rs/install.sh | sh -s -- -y --bin-dir {{ (local_bin if ansible_facts['os_family'] == 'Darwin' else '/usr/local/bin') | quote }}"
-    tool_become: "{{ ansible_facts['os_family'] != 'Darwin' }}"
+    release_tool: starship
+    release_repository: starship/starship
+    release_use_homebrew: false
+    release_executable: "{{ local_bin ~ '/starship' if ansible_facts['os_family'] == 'Darwin' else '/usr/local/bin/starship' }}"
+    release_become: "{{ ansible_facts['os_family'] != 'Darwin' }}"
+    release_version_pattern: '^starship (\S+)$'
+    release_archive_name: "starship-{{ release_platform }}.tar.gz"
+    release_checksum_file: "{{ release_archive }}.sha256"
+    starship_architecture: >-
+      {{ 'arm' if release_architecture.startswith('armv') else
+         {'amd64': 'x86_64', 'arm64': 'aarch64', 'i386': 'i686', 'riscv64': 'riscv64gc'}.get(release_architecture, release_architecture) }}
+    starship_linux_targets:
+      x86_64: x86_64-unknown-linux-musl
+      aarch64: aarch64-unknown-linux-musl
+      i686: i686-unknown-linux-musl
+      arm: arm-unknown-linux-musleabihf
+      riscv64gc: riscv64gc-unknown-linux-musl
+    release_asset_platform: >-
+      {{ (starship_architecture ~ '-apple-darwin' if starship_architecture in ('x86_64', 'aarch64') else '')
+         if ansible_facts['os_family'] == 'Darwin' else starship_linux_targets.get(starship_architecture, '') }}
 
 - name: Create ~/.config
   ansible.builtin.file:

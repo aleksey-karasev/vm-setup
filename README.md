@@ -66,13 +66,14 @@ fail the play; failures are not treated as successful no-ops.
 | `gh` | GitHub CLI | GitHub's apt repository (Arch: pacman; Fedora: dnf; macOS: Homebrew) |
 | `uv` | uv, Python 3.9 to 3.14, the tools in `uv_tools` including Ansible Lint, VisiData and Harlequin | uv installer and PyPI |
 | `pnpm` | pnpm, Node.js | pnpm installer |
-| `rtk`, `rclone`, `duckdb` | rtk, rclone, DuckDB CLI | each tool's installer (macOS: rclone from Homebrew) |
+| `rtk` | RTK CLI | official GitHub release |
+| `rclone`, `duckdb` | rclone, DuckDB CLI | each tool's installer (macOS: rclone from Homebrew) |
 | `lazydocker` | Lazydocker terminal UI for Docker | official GitHub release on Linux; Homebrew on macOS |
 | `lazygit` | Lazygit terminal UI for Git | official GitHub release on Linux; Homebrew on macOS |
 | `yq` | Mike Farah's yq YAML/JSON processor | official GitHub release on Linux; Homebrew on macOS |
 | `actionlint` | GitHub Actions workflow checker | official GitHub release on Linux; Homebrew on macOS |
 | `dive` | Docker image layer explorer | official GitHub release on Linux; Homebrew on macOS |
-| `starship` | starship, its config and bash init; zsh init on macOS | starship installer, `files/starship.toml` |
+| `starship` | starship, its config and bash init; zsh init on macOS | official GitHub release, `files/starship.toml` |
 | `shell` | 100k-line shared history, fzf key bindings and zoxide init in bash (also zsh on macOS), Git LFS in `~/.gitconfig` | shell configuration, `git lfs install` |
 | `fonts` | Nerd Fonts in `nerd_fonts` | latest GitHub release |
 | `nvidia` | driver, CUDA toolkit, container toolkit, nvtop (opt-in) | NVIDIA's apt/RPM repositories (Arch: pacman) |

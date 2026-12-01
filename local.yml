@@ -226,11 +226,20 @@
           tags: [pnpm, node]
 
         - name: Rtk
-          ansible.builtin.import_tasks: tasks/tool.yml
+          ansible.builtin.import_tasks: tasks/github_release.yml
           vars:
-            tool_name: rtk
-            tool_bin: "{{ local_bin }}/rtk"
-            tool_install: curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh | sh
+            release_tool: rtk
+            release_repository: rtk-ai/rtk
+            release_use_homebrew: false
+            release_executable: "{{ local_bin }}/rtk"
+            release_pinned_tag: "{{ lookup('ansible.builtin.env', 'RTK_VERSION') }}"
+            release_checksum_file: checksums.txt
+            rtk_asset_prefix: "{{ 'rtk-oss' if lookup('ansible.builtin.env', 'RTK_EDITION') == 'oss' else 'rtk' }}"
+            release_archive_name: "{{ rtk_asset_prefix }}-{{ release_platform }}.tar.gz"
+            rtk_architecture: "{{ {'amd64': 'x86_64', 'arm64': 'aarch64'}.get(release_architecture, release_architecture) }}"
+            release_asset_platform: >-
+              {{ rtk_architecture ~ ('-apple-darwin' if ansible_facts['os_family'] == 'Darwin' else '-unknown-linux-musl')
+                 if rtk_architecture in ('x86_64', 'aarch64') else '' }}
           tags: [rtk]
 
         - name: Rclone
@@ -260,7 +269,7 @@
             release_executable: "{{ local_bin }}/lazydocker"
             release_version_pattern: '^Version: (\S+)$'
             release_checksum_file: checksums.txt
-            release_linux_platform: >-
+            release_asset_platform: >-
               {{ 'Linux_' ~ release_architecture[:5] if release_architecture.startswith(('armv6', 'armv7')) else
                  {'x86_64': 'Linux_x86_64', 'aarch64': 'Linux_arm64', 'arm64': 'Linux_arm64',
                   'i386': 'Linux_x86', 'i686': 'Linux_x86'}.get(release_architecture, '') }}

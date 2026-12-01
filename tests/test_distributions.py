@@ -237,6 +237,10 @@ class DistributionTasks(unittest.TestCase):
             "                return dict(changed=False, location='https://github.com/jesseduffield/lazygit/releases/tag/v0.55.1')\n"
             "            if '/lazydocker/' in arguments['url']:\n"
             "                return dict(changed=False, location='https://github.com/jesseduffield/lazydocker/releases/tag/v0.25.2')\n"
+            "            if '/starship/starship/' in arguments['url']:\n"
+            "                return dict(changed=False, location='https://github.com/starship/starship/releases/tag/v1.27.0')\n"
+            "            if '/rtk-ai/rtk/' in arguments['url']:\n"
+            "                return dict(changed=False, location='https://github.com/rtk-ai/rtk/releases/tag/v1.3.0')\n"
             "            if '/mikefarah/yq/' in arguments['url']:\n"
             "                return dict(changed=False, location='https://github.com/mikefarah/yq/releases/tag/v4.48.1')\n"
             "            if '/rhysd/actionlint/' in arguments['url']:\n"
@@ -244,6 +248,13 @@ class DistributionTasks(unittest.TestCase):
             "            if '/wagoodman/dive/' in arguments['url']:\n"
             "                return dict(changed=False, location='https://github.com/wagoodman/dive/releases/tag/v0.13.1')\n"
             "            return dict(changed=False, location='https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.4.0')\n"
+            "        if self._task.args['module'] == 'ansible.builtin.get_url':\n"
+            "            if self._task.name == 'Download font archives' and os.environ['TEST_EMPTY_FONT_RESPONSE'] == '1':\n"
+            "                marker = os.path.join(os.path.dirname(os.environ['TEST_LOG']), 'empty-download')\n"
+            "                if not os.path.exists(marker):\n"
+            "                    open(marker, 'w').close()\n"
+            "                    return dict(changed=False, size=0)\n"
+            "            return dict(changed=False, size=1024)\n"
             "        if isinstance(arguments, str) and arguments.endswith('/lazygit --version'):\n"
             "            return dict(changed=False, rc=0 if os.environ['TEST_LAZYGIT_INSTALLED'] == '1' else 1)\n"
             "        if isinstance(arguments, str) and arguments.endswith('/yq --version'):\n"
@@ -251,6 +262,9 @@ class DistributionTasks(unittest.TestCase):
             "        if argv and argv[0].endswith('/lazydocker') and argv[1:] == ['--version']:\n"
             "            version = os.environ['TEST_LAZYDOCKER_VERSION']\n"
             "            return dict(changed=False, rc=0 if version else 127, stdout=f'Version: {version}\\nBuildSource: binaryRelease')\n"
+            "        if argv and argv[0].endswith('/starship') and argv[1:] == ['--version']:\n"
+            "            version = os.environ['TEST_STARSHIP_VERSION']\n"
+            "            return dict(changed=False, rc=0 if version else 127, stdout=f'starship {version}\\nbranch:master')\n"
             "        if argv and argv[0] in ('actionlint', 'dive') and argv[1:] == ['--version']:\n"
             "            return dict(changed=False, rc=0 if argv[0] in json.loads(os.environ['TEST_RELEASE_INSTALLED']) else 127)\n"
             "        if argv and argv[0].endswith('/pnpm') and 'list' in argv:\n"
@@ -294,6 +308,7 @@ class DistributionTasks(unittest.TestCase):
                  docker_status=0, docker_daemon=None,
                  lazygit_installed=True, lazydocker_version="", yq_installed=True, mtr_installed=False,
                  rustup_installed=False, release_installed=("actionlint", "dive"),
+                 starship_version="", rtk_version="", rtk_edition="", empty_font_response=False,
                  gather_facts=False, **variables):
         facts = {
             "distribution": distro,
@@ -326,6 +341,9 @@ class DistributionTasks(unittest.TestCase):
                      TEST_DOCKER_DAEMON=base64.b64encode(json.dumps(docker_daemon or {}).encode()).decode(),
                      TEST_LAZYGIT_INSTALLED="1" if lazygit_installed else "0",
                      TEST_LAZYDOCKER_VERSION=lazydocker_version,
+                     TEST_STARSHIP_VERSION=starship_version,
+                     RTK_VERSION=rtk_version, RTK_EDITION=rtk_edition,
+                     TEST_EMPTY_FONT_RESPONSE="1" if empty_font_response else "0",
                      TEST_YQ_INSTALLED="1" if yq_installed else "0",
                      TEST_MTR_INSTALLED="1" if mtr_installed else "0",
                      TEST_RUSTUP_INSTALLED="1" if rustup_installed else "0",
@@ -655,8 +673,8 @@ class DistributionTasks(unittest.TestCase):
                     distro, tags="lazydocker", architecture=architecture, lazydocker_version="0.25.1")}
                 self.assertEqual(calls["Check installed lazydocker"]["argv"], [binary, "--version"])
                 download = calls["Download and verify the lazydocker archive"]
-                self.assertEqual(download["url"], f"{base_url}/lazydocker_0.25.2_Linux_{release_arch}.tar.gz")
-                self.assertEqual(download["checksum"], f"sha256:{base_url}/checksums.txt")
+                self.assertEqual(download["url"], f"{base_url}/lazydocker_0.25.2_Linux_{release_arch}.tar.gz?vm_setup=release-stage")
+                self.assertEqual(download["checksum"], f"sha256:{base_url}/checksums.txt?vm_setup=release-stage")
                 self.assertEqual(calls["Install the lazydocker binary"]["dest"], binary)
 
     def test_current_lazydocker_skips_archive_download(self):
@@ -669,6 +687,69 @@ class DistributionTasks(unittest.TestCase):
     def test_lazydocker_upgrade_false_keeps_installed_binary(self):
         calls = self.playbook("Ubuntu", tags="lazydocker", upgrade=False, lazydocker_version="0.25.1")
         self.assertFalse(any(call["module"].endswith((".uri", ".get_url")) for call in calls))
+
+    def test_starship_and_rtk_use_checked_release_archives(self):
+        systems = [
+            ("Ubuntu", "x86_64", "x86_64-unknown-linux-musl"),
+            ("Debian", "aarch64", "aarch64-unknown-linux-musl"),
+            ("Archlinux", "x86_64", "x86_64-unknown-linux-musl"),
+            ("Fedora", "aarch64", "aarch64-unknown-linux-musl"),
+            ("MacOSX", "arm64", "aarch64-apple-darwin"),
+            ("MacOSX", "x86_64", "x86_64-apple-darwin"),
+        ]
+        for distro, architecture, target in systems:
+            with self.subTest(distro=distro, architecture=architecture):
+                self.log.unlink(missing_ok=True)
+                calls = {call["name"]: call for call in self.playbook(distro, tags="starship,rtk", architecture=architecture)}
+                for tool, repo, tag in (("starship", "starship/starship", "v1.27.0"), ("rtk", "rtk-ai/rtk", "v1.3.0")):
+                    base_url = f"https://github.com/{repo}/releases/download/{tag}"
+                    archive = f"{tool}-{target}.tar.gz"
+                    checksum_file = f"{archive}.sha256" if tool == "starship" else "checksums.txt"
+                    download = calls[f"Download and verify the {tool} archive"]["arguments"]
+                    self.assertEqual(download["url"], f"{base_url}/{archive}?vm_setup=release-stage")
+                    self.assertEqual(download["checksum"], f"sha256:{base_url}/{checksum_file}?vm_setup=release-stage")
+                    self.assertEqual(download["headers"], {"Cache-Control": "no-cache"})
+                    install = calls[f"Install the {tool} binary"]
+                    system_install = distro != "MacOSX" and tool == "starship"
+                    destination = "/usr/local/bin/starship" if system_install else str(self.base / "home/.local/bin" / tool)
+                    self.assertEqual(install["arguments"]["dest"], destination)
+                    self.assertEqual(install["become"], system_install)
+
+    def test_current_starship_skips_archive_download(self):
+        calls = self.playbook("Ubuntu", tags="starship", starship_version="1.27.0")
+        names = [call["name"] for call in calls]
+        self.assertIn("Look up the latest starship release", names)
+        self.assertNotIn("Download and verify the starship archive", names)
+        self.assertIn("Install starship config", names)
+
+    def test_rtk_pinned_oss_release(self):
+        calls = {call["name"]: call["arguments"] for call in self.playbook(
+            "Ubuntu", tags="rtk", rtk_version="v1.2.0", rtk_edition="oss")}
+        self.assertNotIn("Look up the latest rtk release", calls)
+        self.assertEqual(calls["Download and verify the rtk archive"]["url"],
+                         "https://github.com/rtk-ai/rtk/releases/download/v1.2.0/"
+                         "rtk-oss-x86_64-unknown-linux-musl.tar.gz?vm_setup=release-stage")
+
+    def test_nerd_fonts_retries_empty_archive_and_installs_missing_fonts(self):
+        fonts = self.base / "home/.local/share/fonts/NerdFonts"
+        installed = fonts / "JetBrainsMono"
+        installed.mkdir(parents=True)
+        (installed / ".release").write_text("v3.4.0")
+        calls = self.playbook("Ubuntu", tags="fonts", nerd_fonts=["JetBrainsMono", "FiraCode"],
+                              empty_font_response=True)
+        downloads = [call["arguments"] for call in calls if call["name"] == "Download font archives"]
+        self.assertEqual(len(downloads), 2)
+        self.assertEqual(downloads[0], downloads[1])
+        for name in ("Extract font archives", "Record the installed release"):
+            matching = [call["arguments"] for call in calls if call["name"] == name]
+            self.assertEqual(len(matching), 1)
+            self.assertIn("FiraCode", str(matching[0]))
+        download = downloads[0]
+        self.assertTrue(download["force"])
+        self.assertEqual(download["dest"], str(self.base / "release-stage/FiraCode.tar.xz"))
+        extract = next(call["arguments"] for call in calls if call["name"] == "Extract font archives")
+        self.assertEqual(extract["src"], download["dest"])
+        self.assertEqual(extract["dest"], str(fonts / "FiraCode"))
 
     def test_yq_linux_releases_on_every_distribution(self):
         for distro in ("Ubuntu", "Debian", "Archlinux", "Fedora"):
@@ -711,8 +792,8 @@ class DistributionTasks(unittest.TestCase):
                     base_url = f"https://github.com/{repo}/releases/download/v{version}"
                     asset = f"{tool}_{version}"
                     download = calls[f"Download and verify the {tool} archive"]["arguments"]
-                    self.assertEqual(download["url"], f"{base_url}/{asset}_linux_{release_arch}.tar.gz")
-                    self.assertEqual(download["checksum"], f"sha256:{base_url}/{asset}_checksums.txt")
+                    self.assertEqual(download["url"], f"{base_url}/{asset}_linux_{release_arch}.tar.gz?vm_setup=release-stage")
+                    self.assertEqual(download["checksum"], f"sha256:{base_url}/{asset}_checksums.txt?vm_setup=release-stage")
                     self.assertEqual(calls[f"Extract the {tool} binary"]["arguments"]["include"], [tool])
                     install = calls[f"Install the {tool} binary"]
                     self.assertEqual(install["arguments"]["src"], str(self.base / "release-stage" / tool))
