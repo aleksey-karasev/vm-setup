@@ -253,14 +253,17 @@
           tags: [duckdb]
 
         - name: Lazydocker
-          ansible.builtin.import_tasks: tasks/tool.yml
+          ansible.builtin.import_tasks: tasks/github_release.yml
           vars:
-            tool_name: lazydocker
-            tool_bin: "{{ local_bin }}/lazydocker"
-            tool_install: >-
-              cd "$(mktemp -d)" &&
-              curl -fsSL https://raw.githubusercontent.com/jesseduffield/lazydocker/master/scripts/install_update_linux.sh | bash
-          when: ansible_facts['os_family'] != 'Darwin'
+            release_tool: lazydocker
+            release_repository: jesseduffield/lazydocker
+            release_executable: "{{ local_bin }}/lazydocker"
+            release_version_pattern: '^Version: (\S+)$'
+            release_checksum_file: checksums.txt
+            release_linux_platform: >-
+              {{ 'Linux_' ~ release_architecture[:5] if release_architecture.startswith(('armv6', 'armv7')) else
+                 {'x86_64': 'Linux_x86_64', 'aarch64': 'Linux_arm64', 'arm64': 'Linux_arm64',
+                  'i386': 'Linux_x86', 'i686': 'Linux_x86'}.get(release_architecture, '') }}
           tags: [lazydocker]
 
         - name: Lazygit
@@ -291,13 +294,6 @@
             homebrew_names: [rclone]
           when: ansible_facts['os_family'] == 'Darwin'
           tags: [rclone]
-
-        - name: Lazydocker on macOS
-          ansible.builtin.import_tasks: tasks/homebrew.yml
-          vars:
-            homebrew_names: [lazydocker]
-          when: ansible_facts['os_family'] == 'Darwin'
-          tags: [lazydocker]
 
         - name: Starship prompt
           ansible.builtin.import_tasks: tasks/starship.yml

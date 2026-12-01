@@ -235,6 +235,8 @@ class DistributionTasks(unittest.TestCase):
             "        if self._task.args['module'] == 'ansible.builtin.uri':\n"
             "            if '/lazygit/' in arguments['url']:\n"
             "                return dict(changed=False, location='https://github.com/jesseduffield/lazygit/releases/tag/v0.55.1')\n"
+            "            if '/lazydocker/' in arguments['url']:\n"
+            "                return dict(changed=False, location='https://github.com/jesseduffield/lazydocker/releases/tag/v0.25.2')\n"
             "            if '/mikefarah/yq/' in arguments['url']:\n"
             "                return dict(changed=False, location='https://github.com/mikefarah/yq/releases/tag/v4.48.1')\n"
             "            if '/rhysd/actionlint/' in arguments['url']:\n"
@@ -246,6 +248,9 @@ class DistributionTasks(unittest.TestCase):
             "            return dict(changed=False, rc=0 if os.environ['TEST_LAZYGIT_INSTALLED'] == '1' else 1)\n"
             "        if isinstance(arguments, str) and arguments.endswith('/yq --version'):\n"
             "            return dict(changed=False, rc=0 if os.environ['TEST_YQ_INSTALLED'] == '1' else 1, stdout='yq version')\n"
+            "        if argv and argv[0].endswith('/lazydocker') and argv[1:] == ['--version']:\n"
+            "            version = os.environ['TEST_LAZYDOCKER_VERSION']\n"
+            "            return dict(changed=False, rc=0 if version else 127, stdout=f'Version: {version}\\nBuildSource: binaryRelease')\n"
             "        if argv and argv[0] in ('actionlint', 'dive') and argv[1:] == ['--version']:\n"
             "            return dict(changed=False, rc=0 if argv[0] in json.loads(os.environ['TEST_RELEASE_INSTALLED']) else 127)\n"
             "        if argv and argv[0].endswith('/pnpm') and 'list' in argv:\n"
@@ -287,7 +292,7 @@ class DistributionTasks(unittest.TestCase):
                  installed_rpms=(), architecture="x86_64", failure_message=None,
                  brew_installed=(), brew_outdated=None, colima_rc=0,
                  docker_status=0, docker_daemon=None,
-                 lazygit_installed=True, yq_installed=True, mtr_installed=False,
+                 lazygit_installed=True, lazydocker_version="", yq_installed=True, mtr_installed=False,
                  rustup_installed=False, release_installed=("actionlint", "dive"),
                  gather_facts=False, **variables):
         facts = {
@@ -320,6 +325,7 @@ class DistributionTasks(unittest.TestCase):
                      TEST_DOCKER_STATUS=str(docker_status),
                      TEST_DOCKER_DAEMON=base64.b64encode(json.dumps(docker_daemon or {}).encode()).decode(),
                      TEST_LAZYGIT_INSTALLED="1" if lazygit_installed else "0",
+                     TEST_LAZYDOCKER_VERSION=lazydocker_version,
                      TEST_YQ_INSTALLED="1" if yq_installed else "0",
                      TEST_MTR_INSTALLED="1" if mtr_installed else "0",
                      TEST_RUSTUP_INSTALLED="1" if rustup_installed else "0",
@@ -634,6 +640,35 @@ class DistributionTasks(unittest.TestCase):
     def test_lazygit_upgrade_false_still_installs_missing_binary(self):
         calls = self.playbook(tags="lazygit", upgrade=False, lazygit_installed=False)
         self.assertIn("Extract the Lazygit binary", [call["name"] for call in calls])
+
+    def test_lazydocker_uses_published_checksums_and_archives(self):
+        systems = [("Ubuntu", "x86_64", "x86_64"), ("Debian", "aarch64", "arm64"),
+                   ("Archlinux", "x86_64", "x86_64"), ("Fedora", "arm64", "arm64"),
+                   ("Ubuntu", "i686", "x86"), ("Debian", "armv6l", "armv6"),
+                   ("Debian", "armv7l", "armv7")]
+        base_url = "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2"
+        binary = str(self.base / "home/.local/bin/lazydocker")
+        for distro, architecture, release_arch in systems:
+            with self.subTest(distro=distro, architecture=architecture):
+                self.log.unlink(missing_ok=True)
+                calls = {call["name"]: call["arguments"] for call in self.playbook(
+                    distro, tags="lazydocker", architecture=architecture, lazydocker_version="0.25.1")}
+                self.assertEqual(calls["Check installed lazydocker"]["argv"], [binary, "--version"])
+                download = calls["Download and verify the lazydocker archive"]
+                self.assertEqual(download["url"], f"{base_url}/lazydocker_0.25.2_Linux_{release_arch}.tar.gz")
+                self.assertEqual(download["checksum"], f"sha256:{base_url}/checksums.txt")
+                self.assertEqual(calls["Install the lazydocker binary"]["dest"], binary)
+
+    def test_current_lazydocker_skips_archive_download(self):
+        calls = self.playbook("Ubuntu", tags="lazydocker", lazydocker_version="0.25.2")
+        names = [call["name"] for call in calls]
+        self.assertIn("Look up the latest lazydocker release", names)
+        self.assertNotIn("Create a staging directory for lazydocker", names)
+        self.assertNotIn("Download and verify the lazydocker archive", names)
+
+    def test_lazydocker_upgrade_false_keeps_installed_binary(self):
+        calls = self.playbook("Ubuntu", tags="lazydocker", upgrade=False, lazydocker_version="0.25.1")
+        self.assertFalse(any(call["module"].endswith((".uri", ".get_url")) for call in calls))
 
     def test_yq_linux_releases_on_every_distribution(self):
         for distro in ("Ubuntu", "Debian", "Archlinux", "Fedora"):

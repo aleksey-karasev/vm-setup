@@ -66,7 +66,8 @@ fail the play; failures are not treated as successful no-ops.
 | `gh` | GitHub CLI | GitHub's apt repository (Arch: pacman; Fedora: dnf; macOS: Homebrew) |
 | `uv` | uv, Python 3.9 to 3.14, the tools in `uv_tools` including Ansible Lint, VisiData and Harlequin | uv installer and PyPI |
 | `pnpm` | pnpm, Node.js | pnpm installer |
-| `rtk`, `rclone`, `duckdb`, `lazydocker` | rtk, rclone, DuckDB CLI, lazydocker | each tool's installer (macOS: rclone and lazydocker from Homebrew) |
+| `rtk`, `rclone`, `duckdb` | rtk, rclone, DuckDB CLI | each tool's installer (macOS: rclone from Homebrew) |
+| `lazydocker` | Lazydocker terminal UI for Docker | official GitHub release on Linux; Homebrew on macOS |
 | `lazygit` | Lazygit terminal UI for Git | official GitHub release on Linux; Homebrew on macOS |
 | `yq` | Mike Farah's yq YAML/JSON processor | official GitHub release on Linux; Homebrew on macOS |
 | `actionlint` | GitHub Actions workflow checker | official GitHub release on Linux; Homebrew on macOS |
@@ -158,10 +159,10 @@ the latest official x86_64 or ARM64 release into `~/.local/bin`; macOS uses its
 Homebrew formula. Run `vm-setup --tags lazygit` to install or update it alone.
 With `upgrade=false`, an existing installation is kept.
 
-On Linux, the `actionlint` and `dive` tags verify the latest official x86_64 or
-ARM64 release archives with SHA-256 before installing the binaries into
-`~/.local/bin`. Run `vm-setup --tags actionlint,dive` to install or update both.
-With `upgrade=false`, both tags keep existing installations.
+On Linux, `lazydocker`, `actionlint` and `dive` verify official release archives
+with SHA-256 before installing to `~/.local/bin`. Lazydocker skips the archive
+download when the installed version matches the latest release. With
+`upgrade=false`, all three tags keep existing installations.
 
 The macOS `docker` tag installs Docker CLI, buildx, compose and
 [Colima](https://github.com/abiosoft/colima), starts Colima's default Linux VM,
