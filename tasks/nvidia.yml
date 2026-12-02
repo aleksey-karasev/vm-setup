@@ -145,6 +145,7 @@
 - name: Read the Docker daemon config
   ansible.builtin.slurp:
     src: /etc/docker/daemon.json
+  become: true
   register: docker_daemon_json
   failed_when: false
 
@@ -153,16 +154,27 @@
   become: true
   register: nvidia_runtime
   changed_when: true
-  when: "'nvidia-container-runtime' not in docker_daemon_json.content | default('') | b64decode"
+  vars:
+    docker_daemon_config: "{{ docker_daemon_json.content | default('') | b64decode | default('{}', true) | from_json }}"
+  when: "'nvidia' not in (docker_daemon_config.runtimes | default({}, true))"
 
-- name: Restart Docker to load the NVIDIA runtime
-  ansible.builtin.systemd_service:
-    name: docker
-    state: restarted
-  become: true
+- name: Reload the NVIDIA runtime on a running Docker daemon
   when:
     - nvidia_runtime is changed
     - ansible_facts['service_mgr'] == 'systemd'
+  block:
+    - name: Check whether Docker is running
+      ansible.builtin.command: systemctl is-active --quiet docker.service
+      register: nvidia_docker_status
+      changed_when: false
+      failed_when: false
+
+    - name: Restart Docker to load the NVIDIA runtime
+      ansible.builtin.systemd_service:
+        name: docker
+        state: restarted
+      become: true
+      when: nvidia_docker_status.rc == 0
 
 - name: Ask for a reboot after a driver change
   ansible.builtin.debug:

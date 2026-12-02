@@ -5,6 +5,7 @@ Ansible evaluates the real task conditions, tags and arguments, while a recordin
 action replaces system mutations. Real package/service tests run in CI containers.
 """
 
+import base64
 import json
 import os
 import shlex
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class Bootstrap(unittest.TestCase):
     def bootstrap(self, distro, *, installed=False, missing_git=False, password=False,
-                  arguments=(), root=False, success=True, brew_location="path",
+                  arguments=(), root=False, success=True, brew_location="path", sudo_ws_installed=False,
                   forwarded=("--tags", "dnf,gh", "-e", "upgrade=false")):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -48,6 +49,9 @@ class Bootstrap(unittest.TestCase):
                 "    output.write(json.dumps([name, *args]) + '\\n')\n"
                 "if name == 'sudo':\n"
                 "    if args == ['-k', '-n', 'true']: sys.exit(1)\n"
+                "    if args == ['--version'] and os.environ['TEST_DISTRO'] == 'ubuntu26':\n"
+                "        print('sudo-rs 0.2.13')\n"
+                "        sys.exit(0)\n"
                 "    if args == ['-v']: sys.exit(0)\n"
                 "    sys.exit(subprocess.call(args))\n"
                 "if name == 'curl':\n"
@@ -91,6 +95,13 @@ class Bootstrap(unittest.TestCase):
                 if distro == name:
                     marker.touch()
                 script = script.replace(f"/etc/{name}-release", str(marker))
+            os_release = base / "os-release"
+            os_release.write_text("ID=" + ("ubuntu" if distro == "ubuntu26" else distro) + "\n")
+            script = script.replace("/etc/os-release", str(os_release))
+            sudo_ws = base / "sudo.ws"
+            if sudo_ws_installed:
+                sudo_ws.symlink_to(binaries / "sudo")
+            script = script.replace("/usr/bin/sudo.ws", str(sudo_ws))
             bootstrap = base / "bootstrap.sh"
             bootstrap.write_text(script)
             result = subprocess.run(
@@ -128,6 +139,15 @@ class Bootstrap(unittest.TestCase):
         calls = self.bootstrap("fedora", password=True)
         self.assertIn(["sudo", "dnf", "install", "-y", "ansible-core", "git",
                        "/usr/bin/curl", "ca-certificates", "python3-libdnf5"], calls)
+        self.assertIn("--ask-become-pass", calls[-1])
+
+    def test_ubuntu26_installs_sudo_ws_when_sudo_rs_needs_a_password(self):
+        calls = self.bootstrap("ubuntu26", installed=True, password=True)
+        self.assertIn(["apt-get", "install", "-y", "sudo"], calls)
+        self.assertIn("--ask-become-pass", calls[-1])
+
+        calls = self.bootstrap("ubuntu26", installed=True, password=True, sudo_ws_installed=True)
+        self.assertFalse(any(call[0] == "apt-get" for call in calls))
         self.assertIn("--ask-become-pass", calls[-1])
 
     def test_existing_distribution_bootstraps(self):
@@ -202,6 +222,10 @@ class DistributionTasks(unittest.TestCase):
             "            return dict(changed=False, rc=0, stdout='\\n'.join(packages), stdout_lines=packages)\n"
             "        if arguments == 'colima status':\n"
             "            return dict(changed=False, rc=int(os.environ.get('TEST_COLIMA_RC', '0')))\n"
+            "        if arguments == 'systemctl is-active --quiet docker.service':\n"
+            "            return dict(changed=False, rc=int(os.environ['TEST_DOCKER_STATUS']))\n"
+            "        if self._task.args['module'] == 'ansible.builtin.slurp':\n"
+            "            return dict(changed=False, content=os.environ['TEST_DOCKER_DAEMON'])\n"
             "        if isinstance(arguments, dict) and arguments.get('path') == '/usr/bin/mtr':\n"
             "            return dict(changed=False, stat=dict(executable=os.environ['TEST_MTR_INSTALLED'] == '1'))\n"
             "        if isinstance(arguments, dict) and arguments.get('path') == '/usr/bin/rustup':\n"
@@ -211,6 +235,12 @@ class DistributionTasks(unittest.TestCase):
             "        if self._task.args['module'] == 'ansible.builtin.uri':\n"
             "            if '/lazygit/' in arguments['url']:\n"
             "                return dict(changed=False, location='https://github.com/jesseduffield/lazygit/releases/tag/v0.55.1')\n"
+            "            if '/lazydocker/' in arguments['url']:\n"
+            "                return dict(changed=False, location='https://github.com/jesseduffield/lazydocker/releases/tag/v0.25.2')\n"
+            "            if '/starship/starship/' in arguments['url']:\n"
+            "                return dict(changed=False, location='https://github.com/starship/starship/releases/tag/v1.27.0')\n"
+            "            if '/rtk-ai/rtk/' in arguments['url']:\n"
+            "                return dict(changed=False, location='https://github.com/rtk-ai/rtk/releases/tag/v1.3.0')\n"
             "            if '/mikefarah/yq/' in arguments['url']:\n"
             "                return dict(changed=False, location='https://github.com/mikefarah/yq/releases/tag/v4.48.1')\n"
             "            if '/rhysd/actionlint/' in arguments['url']:\n"
@@ -218,10 +248,23 @@ class DistributionTasks(unittest.TestCase):
             "            if '/wagoodman/dive/' in arguments['url']:\n"
             "                return dict(changed=False, location='https://github.com/wagoodman/dive/releases/tag/v0.13.1')\n"
             "            return dict(changed=False, location='https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.4.0')\n"
+            "        if self._task.args['module'] == 'ansible.builtin.get_url':\n"
+            "            if self._task.name == 'Download font archives' and os.environ['TEST_EMPTY_FONT_RESPONSE'] == '1':\n"
+            "                marker = os.path.join(os.path.dirname(os.environ['TEST_LOG']), 'empty-download')\n"
+            "                if not os.path.exists(marker):\n"
+            "                    open(marker, 'w').close()\n"
+            "                    return dict(changed=False, size=0)\n"
+            "            return dict(changed=False, size=1024)\n"
             "        if isinstance(arguments, str) and arguments.endswith('/lazygit --version'):\n"
             "            return dict(changed=False, rc=0 if os.environ['TEST_LAZYGIT_INSTALLED'] == '1' else 1)\n"
             "        if isinstance(arguments, str) and arguments.endswith('/yq --version'):\n"
             "            return dict(changed=False, rc=0 if os.environ['TEST_YQ_INSTALLED'] == '1' else 1, stdout='yq version')\n"
+            "        if argv and argv[0].endswith('/lazydocker') and argv[1:] == ['--version']:\n"
+            "            version = os.environ['TEST_LAZYDOCKER_VERSION']\n"
+            "            return dict(changed=False, rc=0 if version else 127, stdout=f'Version: {version}\\nBuildSource: binaryRelease')\n"
+            "        if argv and argv[0].endswith('/starship') and argv[1:] == ['--version']:\n"
+            "            version = os.environ['TEST_STARSHIP_VERSION']\n"
+            "            return dict(changed=False, rc=0 if version else 127, stdout=f'starship {version}\\nbranch:master')\n"
             "        if argv and argv[0] in ('actionlint', 'dive') and argv[1:] == ['--version']:\n"
             "            return dict(changed=False, rc=0 if argv[0] in json.loads(os.environ['TEST_RELEASE_INSTALLED']) else 127)\n"
             "        if argv and argv[0].endswith('/pnpm') and 'list' in argv:\n"
@@ -262,8 +305,10 @@ class DistributionTasks(unittest.TestCase):
     def playbook(self, distro="Fedora", *, tags="dnf,snap,docker,gh,nvidia", success=True,
                  installed_rpms=(), architecture="x86_64", failure_message=None,
                  brew_installed=(), brew_outdated=None, colima_rc=0,
-                 lazygit_installed=True, yq_installed=True, mtr_installed=False,
+                 docker_status=0, docker_daemon=None,
+                 lazygit_installed=True, lazydocker_version="", yq_installed=True, mtr_installed=False,
                  rustup_installed=False, release_installed=("actionlint", "dive"),
+                 starship_version="", rtk_version="", rtk_edition="", empty_font_response=False,
                  gather_facts=False, **variables):
         facts = {
             "distribution": distro,
@@ -292,7 +337,13 @@ class DistributionTasks(unittest.TestCase):
                      TEST_BREW_INSTALLED=json.dumps(brew_installed),
                      TEST_BREW_OUTDATED=json.dumps(brew_outdated or {}),
                      TEST_COLIMA_RC=str(colima_rc), HOMEBREW_PREFIX="",
+                     TEST_DOCKER_STATUS=str(docker_status),
+                     TEST_DOCKER_DAEMON=base64.b64encode(json.dumps(docker_daemon or {}).encode()).decode(),
                      TEST_LAZYGIT_INSTALLED="1" if lazygit_installed else "0",
+                     TEST_LAZYDOCKER_VERSION=lazydocker_version,
+                     TEST_STARSHIP_VERSION=starship_version,
+                     RTK_VERSION=rtk_version, RTK_EDITION=rtk_edition,
+                     TEST_EMPTY_FONT_RESPONSE="1" if empty_font_response else "0",
                      TEST_YQ_INSTALLED="1" if yq_installed else "0",
                      TEST_MTR_INSTALLED="1" if mtr_installed else "0",
                      TEST_RUSTUP_INSTALLED="1" if rustup_installed else "0",
@@ -417,6 +468,12 @@ class DistributionTasks(unittest.TestCase):
                 self.assertIn("ufw", packages)
                 self.assertNotIn(package, packages)
 
+    def test_debian_chromium_respects_apt_exclusions(self):
+        calls = self.playbook("Debian", tags="apt", apt_packages_exclude=["chromium"])
+        packages = next(call["arguments"]["name"] for call in calls
+                        if call["name"] == "Install apt packages")
+        self.assertNotIn("chromium", packages)
+
     def test_system_rustup_supplies_rust_on_apt_and_pacman(self):
         systems = [("Ubuntu", "apt", "golang-go", {"rustc", "cargo"}),
                    ("Debian", "apt", "golang-go", {"rustc", "cargo"}),
@@ -479,6 +536,24 @@ class DistributionTasks(unittest.TestCase):
                 self.assertIn("Install NVIDIA Container Toolkit and nvtop", names)
                 urls = [call["arguments"]["url"] for call in calls if call["module"].endswith(".get_url")]
                 self.assertIn("https://developer.download.nvidia.com/compute/cuda/repos/fedora44/x86_64/cuda-fedora44.repo", urls)
+
+    def test_nvidia_runtime_restarts_only_running_docker(self):
+        for status in (0, 1, 3, 4):
+            with self.subTest(status=status):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook(tags="nvidia", docker_status=status,
+                                      docker_daemon={"labels": ["source=nvidia-container-runtime"]})
+                names = [call["name"] for call in calls]
+                self.assertIn("Register the NVIDIA runtime with Docker", names)
+                self.assertEqual("Restart Docker to load the NVIDIA runtime" in names, status == 0)
+
+    def test_existing_nvidia_runtime_keeps_docker_config(self):
+        calls = self.playbook(tags="nvidia", docker_daemon={
+            "runtimes": {"nvidia": {"path": "/opt/nvidia/bin/nvidia-container-runtime"}},
+        })
+        names = [call["name"] for call in calls]
+        self.assertNotIn("Register the NVIDIA runtime with Docker", names)
+        self.assertNotIn("Check whether Docker is running", names)
 
     def test_dnf_tag_is_isolated(self):
         calls = self.playbook(tags="dnf")
@@ -584,6 +659,98 @@ class DistributionTasks(unittest.TestCase):
         calls = self.playbook(tags="lazygit", upgrade=False, lazygit_installed=False)
         self.assertIn("Extract the Lazygit binary", [call["name"] for call in calls])
 
+    def test_lazydocker_uses_published_checksums_and_archives(self):
+        systems = [("Ubuntu", "x86_64", "x86_64"), ("Debian", "aarch64", "arm64"),
+                   ("Archlinux", "x86_64", "x86_64"), ("Fedora", "arm64", "arm64"),
+                   ("Ubuntu", "i686", "x86"), ("Debian", "armv6l", "armv6"),
+                   ("Debian", "armv7l", "armv7")]
+        base_url = "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2"
+        binary = str(self.base / "home/.local/bin/lazydocker")
+        for distro, architecture, release_arch in systems:
+            with self.subTest(distro=distro, architecture=architecture):
+                self.log.unlink(missing_ok=True)
+                calls = {call["name"]: call["arguments"] for call in self.playbook(
+                    distro, tags="lazydocker", architecture=architecture, lazydocker_version="0.25.1")}
+                self.assertEqual(calls["Check installed lazydocker"]["argv"], [binary, "--version"])
+                download = calls["Download and verify the lazydocker archive"]
+                self.assertEqual(download["url"], f"{base_url}/lazydocker_0.25.2_Linux_{release_arch}.tar.gz?vm_setup=release-stage")
+                self.assertEqual(download["checksum"], f"sha256:{base_url}/checksums.txt?vm_setup=release-stage")
+                self.assertEqual(calls["Install the lazydocker binary"]["dest"], binary)
+
+    def test_current_lazydocker_skips_archive_download(self):
+        calls = self.playbook("Ubuntu", tags="lazydocker", lazydocker_version="0.25.2")
+        names = [call["name"] for call in calls]
+        self.assertIn("Look up the latest lazydocker release", names)
+        self.assertNotIn("Create a staging directory for lazydocker", names)
+        self.assertNotIn("Download and verify the lazydocker archive", names)
+
+    def test_lazydocker_upgrade_false_keeps_installed_binary(self):
+        calls = self.playbook("Ubuntu", tags="lazydocker", upgrade=False, lazydocker_version="0.25.1")
+        self.assertFalse(any(call["module"].endswith((".uri", ".get_url")) for call in calls))
+
+    def test_starship_and_rtk_use_checked_release_archives(self):
+        systems = [
+            ("Ubuntu", "x86_64", "x86_64-unknown-linux-musl"),
+            ("Debian", "aarch64", "aarch64-unknown-linux-musl"),
+            ("Archlinux", "x86_64", "x86_64-unknown-linux-musl"),
+            ("Fedora", "aarch64", "aarch64-unknown-linux-musl"),
+            ("MacOSX", "arm64", "aarch64-apple-darwin"),
+            ("MacOSX", "x86_64", "x86_64-apple-darwin"),
+        ]
+        for distro, architecture, target in systems:
+            with self.subTest(distro=distro, architecture=architecture):
+                self.log.unlink(missing_ok=True)
+                calls = {call["name"]: call for call in self.playbook(distro, tags="starship,rtk", architecture=architecture)}
+                for tool, repo, tag in (("starship", "starship/starship", "v1.27.0"), ("rtk", "rtk-ai/rtk", "v1.3.0")):
+                    base_url = f"https://github.com/{repo}/releases/download/{tag}"
+                    archive = f"{tool}-{target}.tar.gz"
+                    checksum_file = f"{archive}.sha256" if tool == "starship" else "checksums.txt"
+                    download = calls[f"Download and verify the {tool} archive"]["arguments"]
+                    self.assertEqual(download["url"], f"{base_url}/{archive}?vm_setup=release-stage")
+                    self.assertEqual(download["checksum"], f"sha256:{base_url}/{checksum_file}?vm_setup=release-stage")
+                    self.assertEqual(download["headers"], {"Cache-Control": "no-cache"})
+                    install = calls[f"Install the {tool} binary"]
+                    system_install = distro != "MacOSX" and tool == "starship"
+                    destination = "/usr/local/bin/starship" if system_install else str(self.base / "home/.local/bin" / tool)
+                    self.assertEqual(install["arguments"]["dest"], destination)
+                    self.assertEqual(install["become"], system_install)
+
+    def test_current_starship_skips_archive_download(self):
+        calls = self.playbook("Ubuntu", tags="starship", starship_version="1.27.0")
+        names = [call["name"] for call in calls]
+        self.assertIn("Look up the latest starship release", names)
+        self.assertNotIn("Download and verify the starship archive", names)
+        self.assertIn("Install starship config", names)
+
+    def test_rtk_pinned_oss_release(self):
+        calls = {call["name"]: call["arguments"] for call in self.playbook(
+            "Ubuntu", tags="rtk", rtk_version="v1.2.0", rtk_edition="oss")}
+        self.assertNotIn("Look up the latest rtk release", calls)
+        self.assertEqual(calls["Download and verify the rtk archive"]["url"],
+                         "https://github.com/rtk-ai/rtk/releases/download/v1.2.0/"
+                         "rtk-oss-x86_64-unknown-linux-musl.tar.gz?vm_setup=release-stage")
+
+    def test_nerd_fonts_retries_empty_archive_and_installs_missing_fonts(self):
+        fonts = self.base / "home/.local/share/fonts/NerdFonts"
+        installed = fonts / "JetBrainsMono"
+        installed.mkdir(parents=True)
+        (installed / ".release").write_text("v3.4.0")
+        calls = self.playbook("Ubuntu", tags="fonts", nerd_fonts=["JetBrainsMono", "FiraCode"],
+                              empty_font_response=True)
+        downloads = [call["arguments"] for call in calls if call["name"] == "Download font archives"]
+        self.assertEqual(len(downloads), 2)
+        self.assertEqual(downloads[0], downloads[1])
+        for name in ("Extract font archives", "Record the installed release"):
+            matching = [call["arguments"] for call in calls if call["name"] == name]
+            self.assertEqual(len(matching), 1)
+            self.assertIn("FiraCode", str(matching[0]))
+        download = downloads[0]
+        self.assertTrue(download["force"])
+        self.assertEqual(download["dest"], str(self.base / "release-stage/FiraCode.tar.xz"))
+        extract = next(call["arguments"] for call in calls if call["name"] == "Extract font archives")
+        self.assertEqual(extract["src"], download["dest"])
+        self.assertEqual(extract["dest"], str(fonts / "FiraCode"))
+
     def test_yq_linux_releases_on_every_distribution(self):
         for distro in ("Ubuntu", "Debian", "Archlinux", "Fedora"):
             for architecture, release_arch in (("x86_64", "amd64"), ("aarch64", "arm64")):
@@ -625,8 +792,8 @@ class DistributionTasks(unittest.TestCase):
                     base_url = f"https://github.com/{repo}/releases/download/v{version}"
                     asset = f"{tool}_{version}"
                     download = calls[f"Download and verify the {tool} archive"]["arguments"]
-                    self.assertEqual(download["url"], f"{base_url}/{asset}_linux_{release_arch}.tar.gz")
-                    self.assertEqual(download["checksum"], f"sha256:{base_url}/{asset}_checksums.txt")
+                    self.assertEqual(download["url"], f"{base_url}/{asset}_linux_{release_arch}.tar.gz?vm_setup=release-stage")
+                    self.assertEqual(download["checksum"], f"sha256:{base_url}/{asset}_checksums.txt?vm_setup=release-stage")
                     self.assertEqual(calls[f"Extract the {tool} binary"]["arguments"]["include"], [tool])
                     install = calls[f"Install the {tool} binary"]
                     self.assertEqual(install["arguments"]["src"], str(self.base / "release-stage" / tool))
@@ -642,6 +809,44 @@ class DistributionTasks(unittest.TestCase):
     def test_unsupported_distribution_fails_before_installing(self):
         self.assertEqual(self.playbook("Rocky", success=False,
                                       failure_message="Only Ubuntu, Debian, Arch Linux, Fedora and macOS are supported"), [])
+
+
+class LocalTaskFiles(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="vm-setup-files-")
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name)
+
+    def playbook(self, task_file, *options, **variables):
+        play = self.base / "play.yml"
+        play.write_text(json.dumps([{
+            "hosts": "localhost",
+            "connection": "local",
+            "gather_facts": False,
+            "vars": dict(home=str(self.base), ansible_facts={"os_family": "Darwin"}, **variables),
+            "tasks": [{"ansible.builtin.import_tasks": str(ROOT / "tasks" / task_file)}],
+        }]))
+        result = subprocess.run(
+            ["ansible-playbook", "-i", "localhost,", str(play), *options],
+            env=dict(os.environ, ANSIBLE_HOME=str(self.base / "ansible"), ANSIBLE_NOCOLOR="1"),
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_nerd_fonts_on_a_clean_home_in_check_mode(self):
+        self.playbook("nerd_fonts.yml", "--check", nerd_fonts=["JetBrainsMono"], upgrade=False)
+        self.assertFalse((self.base / "Library").exists())
+
+    def test_shell_keeps_private_startup_files(self):
+        startup_files = [self.base / name for name in (".bashrc", ".bash_profile", ".zprofile", ".zshrc")]
+        for path in startup_files:
+            path.touch(mode=0o600)
+        self.playbook("shell.yml", homebrew_prefix=str(self.base / "homebrew"),
+                      pnpm_home=str(self.base / "pnpm"))
+        for path in startup_files:
+            with self.subTest(path=path.name):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertIn("managed by vm-setup", path.read_text())
 
 
 if __name__ == "__main__":
