@@ -57,11 +57,11 @@ fail the play; failures are not treated as successful no-ops.
 
 | Tag | Installs | Source |
 | --- | --- | --- |
-| `apt` | ffmpeg, inkscape, pandoc, texlive-full, graphviz, ripgrep, duf, fd, bat, eza, fzf, zoxide, jq, tree, hyperfine, tmux, micro, sqlite3, SSH client, dig, lsof, iptables, mtr, ufw, Fail2Ban, netstat, psql, git-lfs, git-delta, ShellCheck, shfmt, just, 7zip, wget, rsync, restic, zip, build-essential, Go, rustc, Cargo, cmake, pkg-config | apt |
+| `apt` | Fish, Kitty, ffmpeg, inkscape, pandoc, texlive-full, graphviz, ripgrep, duf, fd, bat, eza, fzf, zoxide, jq, tree, hyperfine, tmux, micro, sqlite3, SSH client, dig, lsof, iptables, mtr, ufw, Fail2Ban, netstat, psql, git-lfs, git-delta, ShellCheck, shfmt, just, 7zip, wget, rsync, restic, zip, build-essential, Go, rustc, Cargo, cmake, pkg-config | apt |
 | `snap` | drawio, btop, procs, dust, chromium | snap (chromium: apt on Debian) |
 | `pacman` | on Arch, everything in the `apt` and `snap` rows, and bash-completion | pacman |
 | `dnf` | on Fedora, equivalents of the `apt` row, bash-completion, btop, procs, dust and chromium | Fedora repositories |
-| `brew` | on macOS, command-line equivalents of the Linux package lists; Inkscape, draw.io and Ungoogled Chromium applications | Homebrew formulae and casks |
+| `brew` | on macOS, Fish and the other CLI tools, plus Kitty, Inkscape, draw.io and Ungoogled Chromium applications | Homebrew formulae and casks |
 | `docker` | Docker Engine, buildx and compose plugins (macOS: Docker CLI and Colima) | Docker's apt/RPM repository (Arch: pacman; macOS: Homebrew) |
 | `gh` | GitHub CLI | GitHub's apt repository (Arch: pacman; Fedora: dnf; macOS: Homebrew) |
 | `uv` | uv, Python 3.9 to 3.14, the tools in `uv_tools` including Ansible Lint, VisiData and Harlequin | uv installer and PyPI |
@@ -80,6 +80,21 @@ fail the play; failures are not treated as successful no-ops.
 
 `fd` and `bat` are linked into `~/.local/bin`, because apt installs them as
 `fdfind` and `batcat`.
+
+Kitty opens an interactive Fish session with a Dracula palette.
+SSH and other terminals keep the account's login shell,
+and scripts with a Bash shebang continue to run under Bash. You can also start
+Fish with `fish` in another terminal or open Bash with `kitty /bin/bash`.
+
+The native package tag (`apt`, `pacman`, `dnf` or `brew`) installs and configures
+both tools. Fish loads the playbook's CLI paths from `fish/conf.d/vm-setup.fish`
+under the user's configuration directory (`$XDG_CONFIG_HOME` or `~/.config`).
+Interactive Fish sessions enable fzf bindings, zoxide and Starship when installed.
+Kitty includes the bundled palette through a managed block in `kitty.conf` and
+honors `KITTY_CONFIG_DIRECTORY`. [Dracula preset](files/kitty-dracula.conf)
+To skip either package, add it to the native package exclusion list. On macOS,
+use `brew_packages_exclude` for `fish` and `brew_casks_exclude` for `kitty`.
+Selecting Kitty alone applies the palette and keeps Kitty's shell preference.
 
 `curl` and `git` are installed as prerequisites on every supported system.
 `wget`, `tmux`, SQLite's `sqlite3` command and the OpenSSH client come from the
@@ -226,8 +241,7 @@ rtk.
 
 The Starship powerline prompt uses the official Dracula palette, with pink
 identity and Git accents, a purple directory segment, cyan language segments,
-and dark foregrounds on bright backgrounds. It suits the Dracula VS Code theme;
-terminal and editor theme settings are managed separately.
+and dark foregrounds on bright backgrounds. Kitty's preset uses the same palette.
 
 ## Supported systems
 
@@ -272,9 +286,14 @@ Every push to `main` runs [the test workflow](.github/workflows/test.yml):
 - The hosted macOS 15 runner executes the offline regression suite and installs
   a small Homebrew package set (including restic, tmux, micro, SQLite, OpenSSH,
   git-delta, ShellCheck, shfmt and `just`), Go, Rust, VisiData, Harlequin, Ansible Lint,
-  yq, GitHub CLI, Lazygit, actionlint, Dive, shell configuration, Starship and fonts.
-  It checks an unchanged rerun and both zsh and bash login shells. The full macOS
-  package list, GUI applications and Colima VM startup are not covered by this job.
+  yq, GitHub CLI, Lazygit, actionlint, Dive, Fish, Kitty, pnpm, Node.js, Starship
+  and fonts. It checks an unchanged rerun and exercises Fish, zsh and bash.
+  The remaining macOS packages, interactive GUI windows and Colima VM startup
+  require a separate test run.
+
+On Linux and macOS, `bash tests/check_terminal.sh` reads the installed settings
+with Kitty's own parser, starts Fish with a minimal inherited PATH, runs a Bash
+script from Fish, and exercises the prompt, directory jumping and history binding.
 
 Linux and macOS also run [tests/check_restic.sh](tests/check_restic.sh): it creates
 a temporary encrypted repository, backs up two versions of sample files, checks

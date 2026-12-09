@@ -401,14 +401,21 @@ class DistributionTasks(unittest.TestCase):
                 self.log.unlink(missing_ok=True)
                 calls = self.playbook(distro, tags=f"{tag},shell", architecture=architecture)
                 if tag == "brew":
+                    fish_prefix = "/opt/homebrew" if architecture == "arm64" else "/usr/local"
                     packages = [name for call in calls if call["name"] == "Install Homebrew packages"
                                 for name in call["arguments"]["argv"][3:]]
                 else:
+                    fish_prefix = "/usr"
                     arguments = next(call["arguments"] for call in calls
                                      if call["name"] == f"Install {tag} packages")
                     packages = arguments["argv"][4:] if tag == "pacman" else arguments["name"]
-                self.assertTrue({"fzf", "zoxide"}.issubset(packages))
+                self.assertTrue({"fish", "kitty", "fzf", "zoxide"}.issubset(packages))
                 names = [call["name"] for call in calls]
+                self.assertIn("Install Fish paths and interactive integrations", names)
+                self.assertIn("Select the Kitty palette and shell", names)
+                kitty_settings = next(call["arguments"]["block"] for call in calls
+                                      if call["name"] == "Select the Kitty palette and shell")
+                self.assertIn(f"shell {fish_prefix}/bin/fish --login", kitty_settings.splitlines())
                 self.assertIn("Enable fzf key bindings in bash", names)
                 self.assertIn("Enable zoxide in bash", names)
                 self.assertEqual("Enable fzf key bindings in zsh" in names, distro == "MacOSX")
@@ -503,12 +510,14 @@ class DistributionTasks(unittest.TestCase):
                 self.assertEqual(packages & excluded_packages, set())
 
     def test_fedora_routing_and_native_packages(self):
-        calls = self.playbook(dnf_packages_exclude=["texlive-scheme-full", "bat"])
+        calls = self.playbook(dnf_packages_exclude=["texlive-scheme-full", "bat", "kitty"])
         self.assertFalse(any(call["module"].endswith((".apt", ".deb822_repository")) for call in calls))
         self.assertFalse(any("pacman" in str(call["arguments"]) for call in calls))
         packages = next(call["arguments"]["name"] for call in calls if call["name"] == "Install dnf packages")
         self.assertNotIn("texlive-scheme-full", packages)
         self.assertNotIn("bat", packages)
+        self.assertNotIn("kitty", packages)
+        self.assertNotIn("Select the Kitty palette and shell", [call["name"] for call in calls])
         self.assertTrue({"ffmpeg-free", "postgresql", "du-dust", "chromium"}.issubset(packages))
         self.assertTrue(any(call["arguments"].get("name") == "gh" for call in calls if isinstance(call["arguments"], dict)))
         snaps = [call["arguments"] for call in calls if call["name"] == "Install snaps"]
@@ -595,8 +604,8 @@ class DistributionTasks(unittest.TestCase):
                 casks = [name for argv in brew_installs if "--cask" in argv for name in argv[3:]]
                 self.assertNotIn("texlive", formulae)
                 self.assertNotIn("drawio", casks)
-                self.assertTrue({"libpq", "fd", "gh", "rclone", "lazydocker", "lazygit", "colima", "docker-compose"}.issubset(formulae))
-                self.assertEqual(set(casks), {"inkscape", "ungoogled-chromium"})
+                self.assertTrue({"fish", "libpq", "fd", "gh", "rclone", "lazydocker", "lazygit", "colima", "docker-compose"}.issubset(formulae))
+                self.assertEqual(set(casks), {"kitty", "inkscape", "ungoogled-chromium"})
                 names = [call["name"] for call in calls]
                 self.assertIn("Enable starship in zsh", names)
                 self.assertIn("Enable fzf key bindings in zsh", names)
@@ -817,7 +826,7 @@ class LocalTaskFiles(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name)
 
-    def playbook(self, task_file, *options, **variables):
+    def playbook(self, task_file, *options, environment=None, **variables):
         play = self.base / "play.yml"
         play.write_text(json.dumps([{
             "hosts": "localhost",
@@ -828,10 +837,49 @@ class LocalTaskFiles(unittest.TestCase):
         }]))
         result = subprocess.run(
             ["ansible-playbook", "-i", "localhost,", str(play), *options],
-            env=dict(os.environ, ANSIBLE_HOME=str(self.base / "ansible"), ANSIBLE_NOCOLOR="1"),
+            env=dict(os.environ, ANSIBLE_HOME=str(self.base / "ansible"), ANSIBLE_NOCOLOR="1",
+                     **(environment or {})),
             capture_output=True, text=True, timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_terminal_settings_preserve_user_config_and_respect_package_selection(self):
+        for directory in ("files", "templates"):
+            (self.base / directory).symlink_to(ROOT / directory, target_is_directory=True)
+        xdg = self.base / "config home"
+        kitty = self.base / "Library/Preferences/kitty"
+        kitty.mkdir(mode=0o700, parents=True)
+        config = kitty / "kitty.conf"
+        original = "scrollback_lines 13579\nshell /bin/bash\n"
+        config.write_text(original)
+        config.chmod(0o600)
+        options = dict(xdg_config_home=str(xdg), homebrew_prefix="/opt/homebrew",
+                       pnpm_home=str(self.base / "pnpm"), local_bin=str(self.base / ".local/bin"),
+                       environment={"KITTY_CONFIG_DIRECTORY": ""})
+
+        self.playbook("terminal.yml", terminal_packages=["kitty"], **options)
+        self.assertFalse((xdg / "fish").exists())
+        self.assertTrue((kitty / "vm-setup-dracula.conf").is_file())
+        self.assertNotIn("/bin/fish", config.read_text())
+
+        self.playbook("terminal.yml", terminal_packages=["fish", "kitty"], **options)
+        self.assertTrue((xdg / "fish/conf.d/vm-setup.fish").is_file())
+        self.assertIn("shell /opt/homebrew/bin/fish --login", config.read_text())
+        rerun = self.playbook("terminal.yml", terminal_packages=["fish", "kitty"], **options)
+        self.assertRegex(rerun, r"changed=0\s")
+
+        self.playbook("terminal.yml", terminal_packages=["kitty"], **options)
+        self.assertIn(original, config.read_text())
+        self.assertNotIn("/bin/fish", config.read_text())
+        self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(kitty.stat().st_mode & 0o777, 0o700)
+        self.assertFalse((xdg / "kitty").exists())
+
+        override = self.base / "kitty overrides"
+        options["environment"]["KITTY_CONFIG_DIRECTORY"] = str(override)
+        self.playbook("terminal.yml", terminal_packages=["kitty"], **options)
+        self.assertIn("include vm-setup-dracula.conf", (override / "kitty.conf").read_text())
 
     def test_nerd_fonts_on_a_clean_home_in_check_mode(self):
         self.playbook("nerd_fonts.yml", "--check", nerd_fonts=["JetBrainsMono"], upgrade=False)

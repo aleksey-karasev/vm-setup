@@ -38,9 +38,9 @@ jobs:
       VM_SETUP_REPO: ${{ github.workspace }}
       VM_SETUP_REF: ${{ github.sha }}
       EXTRA_VARS: >-
-        {"brew_packages": ["fd", "bat", "fzf", "zoxide", "git-lfs", "git-delta", "shellcheck",
+        {"brew_packages": ["fish", "fd", "bat", "fzf", "zoxide", "git-lfs", "git-delta", "shellcheck",
         "shfmt", "just", "libpq", "restic", "tmux", "micro", "sqlite", "wget", "openssh", "mtr", "fail2ban",
-        "go", "rust"], "brew_casks": [], "uv_python_versions": ["3.13"],
+        "go", "rust"], "brew_casks": ["kitty"], "uv_python_versions": ["3.13"],
         "uv_tools": ["visidata", "harlequin --python 3.13", "ansible-lint --python 3.13"]}
     steps:
       - uses: actions/checkout@v5
@@ -51,10 +51,10 @@ jobs:
       - name: Offline regression tests on macOS
         run: python tests/test_distributions.py
       - name: Install macOS packages and shell configuration
-        run: ./bootstrap.sh --tags brew,shell,gh,lazygit,uv,yq,actionlint,dive,starship,fonts -e "$EXTRA_VARS"
+        run: ./bootstrap.sh --tags brew,shell,gh,lazygit,uv,pnpm,yq,actionlint,dive,starship,fonts -e "$EXTRA_VARS"
       - name: Second run changes nothing
         run: |
-          ./bootstrap.sh --tags brew,shell,gh,lazygit,uv,yq,actionlint,dive,starship,fonts -e "$EXTRA_VARS" | tee second-run.log
+          ./bootstrap.sh --tags brew,shell,gh,lazygit,uv,pnpm,yq,actionlint,dive,starship,fonts -e "$EXTRA_VARS" | tee second-run.log
           grep -q 'changed=0 ' second-run.log
       - name: Check the macOS shell and installed tools
         run: |
@@ -64,6 +64,7 @@ jobs:
           diff files/starship.toml "$HOME/.config/starship.toml"
           PATH="$(brew --prefix)/bin:/usr/bin:/bin" bash tests/check_language_tools.sh
           bash -li tests/check_cli_tools.sh
+          bash tests/check_terminal.sh
           bash tests/check_restic.sh
 
   container:
