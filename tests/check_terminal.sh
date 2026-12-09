@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+
+# Fish expands the variables in its -c arguments.
+# shellcheck disable=SC2016
+set -euo pipefail
+
+fish_bin="$(command -v fish)"
+fish --version
+kitty --version
+kitty +runpy '
+import os, shlex, shutil
+from kitty.config import load_config
+from kitty.constants import config_dir
+
+errors = []
+options = load_config(os.path.join(config_dir, "kitty.conf"), accumulate_bad_lines=errors)
+assert not errors, errors
+shell, *args = shlex.split(options.shell)
+assert os.path.samefile(shell, shutil.which("fish")) and "--login" in args, options.shell
+assert options.background.as_sharp == "#282a36", options.background
+assert options.foreground.as_sharp == "#f8f8f2", options.foreground
+assert options.color4.as_sharp == "#bd93f9", options.color4
+'
+
+test_bin="$(mktemp -d)"
+trap 'rm -rf "$test_bin"' EXIT
+cat >"$test_bin/check-bash-script" <<'BASH'
+#!/usr/bin/env bash
+numbers=(20 22)
+echo "$((numbers[0] + numbers[1]))"
+BASH
+chmod +x "$test_bin/check-bash-script"
+
+# Start with the PATH a GUI can supply, without inheriting Bash's tool setup.
+clean_env=(env -u PNPM_HOME -u STARSHIP_SHELL PATH="$test_bin:/usr/local/bin:/usr/bin:/bin" TERM=xterm-256color)
+output="$("${clean_env[@]}" "$fish_bin" -c '
+    not set -q STARSHIP_SHELL; or exit 1
+    for tool in vm-setup uv fd bat psql
+        command -q $tool; or exit 1
+    end
+    test (command -s pnpm) = "$PNPM_HOME/bin/pnpm"; or exit 1
+    test (command -s node) = "$PNPM_HOME/bin/node"; or exit 1
+    pnpm --version >/dev/null; or exit 1
+    test (node -p "6 * 7") = 42; or exit 1
+    check-bash-script
+')"
+test "$output" = 42
+
+"${clean_env[@]}" "$fish_bin" -lic '
+    test "$STARSHIP_SHELL" = fish; or exit 1
+    functions -q z zi fzf-history-widget; or exit 1
+    bind \cr | string match -q "*fzf-history-widget*"; or exit 1
+    z "$HOME"; and test "$PWD" = "$HOME"
+'
+echo "Kitty palette, Fish CLI paths and bindings, and Bash script checks passed."

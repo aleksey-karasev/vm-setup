@@ -10,7 +10,8 @@
     local_bin: "{{ home }}/.local/bin"
     pnpm_home: "{{ home }}/{{ 'Library/pnpm' if ansible_facts['os_family'] == 'Darwin' else '.local/share/pnpm' }}"
     homebrew_prefix: "{{ lookup('ansible.builtin.env', 'HOMEBREW_PREFIX') or ('/opt/homebrew' if ansible_facts['architecture'] == 'arm64' else '/usr/local') }}"
-    btop_config_dir: "{{ lookup('ansible.builtin.env', 'XDG_CONFIG_HOME') or (home ~ '/.config') }}/btop"
+    xdg_config_home: "{{ lookup('ansible.builtin.env', 'XDG_CONFIG_HOME') or (home ~ '/.config') }}"
+    btop_config_dir: "{{ xdg_config_home }}/btop"
     machine_vars_file: "{{ home }}/.config/vm-setup/vars.yml"
     deb_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
     is_wsl: "{{ 'microsoft' in ansible_facts['kernel'] | lower }}"
@@ -192,6 +193,13 @@
           vars:
             homebrew_names: "{{ brew_casks | difference(brew_casks_exclude) }}"
             homebrew_kind: cask
+          when: ansible_facts['os_family'] == 'Darwin'
+          tags: [brew]
+
+        - name: Configure Homebrew Fish and Kitty
+          ansible.builtin.import_tasks: tasks/terminal.yml
+          vars:
+            terminal_packages: "{{ (brew_packages | difference(brew_packages_exclude)) + (brew_casks | difference(brew_casks_exclude)) }}"
           when: ansible_facts['os_family'] == 'Darwin'
           tags: [brew]
 

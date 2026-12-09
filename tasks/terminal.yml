@@ -1,0 +1,48 @@
+---
+- name: Configure Fish
+  when: "'fish' in terminal_packages"
+  block:
+    - name: Create the Fish startup directory
+      ansible.builtin.file:
+        path: "{{ xdg_config_home }}/fish/conf.d"
+        state: directory
+
+    - name: Install Fish paths and interactive integrations
+      ansible.builtin.template:
+        src: vm-setup.fish.j2
+        dest: "{{ xdg_config_home }}/fish/conf.d/vm-setup.fish"
+        mode: "0644"
+
+- name: Configure Kitty
+  when: "'kitty' in terminal_packages"
+  vars:
+    # Keep an existing user config active, including macOS's Preferences location.
+    kitty_user_configs: >-
+      {{ [xdg_config_home ~ '/kitty/kitty.conf', home ~ '/.config/kitty/kitty.conf']
+         + ([home ~ '/Library/Preferences/kitty/kitty.conf'] if ansible_facts['os_family'] == 'Darwin' else []) }}
+    kitty_config_dir: >-
+      {{ lookup('ansible.builtin.env', 'KITTY_CONFIG_DIRECTORY') or
+         (kitty_user_configs | select('file') | first | default(kitty_user_configs[0]) | dirname) }}
+    fish_bin: "{{ (homebrew_prefix ~ '/bin/fish') if ansible_facts['os_family'] == 'Darwin' else '/usr/bin/fish' }}"
+  block:
+    - name: Create the Kitty configuration directory
+      ansible.builtin.file:
+        path: "{{ kitty_config_dir }}"
+        state: directory
+
+    - name: Install the Kitty Dracula palette
+      ansible.builtin.copy:
+        src: kitty-dracula.conf
+        dest: "{{ kitty_config_dir }}/vm-setup-dracula.conf"
+        mode: "0644"
+
+    - name: Select the Kitty palette and shell
+      ansible.builtin.blockinfile:
+        path: "{{ kitty_config_dir }}/kitty.conf"
+        marker: "# {mark} terminal settings (managed by vm-setup)"
+        block: |
+          include vm-setup-dracula.conf
+          {% if 'fish' in terminal_packages %}
+          shell {{ fish_bin | quote }} --login
+          {% endif %}
+        create: true
