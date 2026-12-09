@@ -12,6 +12,8 @@ apt_packages:
   - fd-find
   - bat
   - eza
+  - fish
+  - kitty
   - fzf
   - zoxide
   - jq
@@ -64,6 +66,8 @@ pacman_packages:
   - fd
   - bat
   - eza
+  - fish
+  - kitty
   - fzf
   - zoxide
   - jq
@@ -116,6 +120,8 @@ dnf_packages:
   - fd-find
   - bat
   - eza
+  - fish
+  - kitty
   - fzf
   - zoxide
   - jq
@@ -169,6 +175,7 @@ brew_packages:
   - fd
   - bat
   - eza
+  - fish
   - fzf
   - zoxide
   - jq
@@ -203,6 +210,7 @@ brew_packages_exclude: []
 
 # Chromium's Homebrew cask is disabled; use its maintained ungoogled build.
 brew_casks:
+  - kitty
   - inkscape
   - drawio
   - ungoogled-chromium

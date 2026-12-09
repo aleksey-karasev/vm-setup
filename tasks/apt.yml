@@ -22,3 +22,8 @@
     - { upstream: fd, packaged: fdfind }
     - { upstream: bat, packaged: batcat }
   when: ('/usr/bin/' ~ item.packaged) is exists
+
+- name: Configure apt Fish and Kitty
+  ansible.builtin.import_tasks: terminal.yml
+  vars:
+    terminal_packages: "{{ apt_packages | difference(apt_packages_exclude) }}"

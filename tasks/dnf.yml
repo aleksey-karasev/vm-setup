@@ -16,3 +16,8 @@
     dest: "{{ local_bin }}/chromium"
     state: link
   when: "'/usr/bin/chromium-browser' is exists"
+
+- name: Configure Fedora Fish and Kitty
+  ansible.builtin.import_tasks: terminal.yml
+  vars:
+    terminal_packages: "{{ dnf_packages | difference(dnf_packages_exclude) }}"
