@@ -10,7 +10,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for tool in curl wget git delta shellcheck shfmt sqlite3 micro yq vd visidata harlequin \
+for tool in curl wget git delta shellcheck shfmt sqlite3 micro fastfetch yq vd visidata harlequin \
             actionlint ansible-lint dive just; do
   echo "+ $tool --version"
   "$tool" --version >/dev/null

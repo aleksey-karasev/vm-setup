@@ -9,6 +9,7 @@ apt_packages:
   - graphviz
   - ripgrep
   - duf
+  - fastfetch
   - fd-find
   - bat
   - eza
@@ -63,6 +64,7 @@ pacman_packages:
   - graphviz
   - ripgrep
   - duf
+  - fastfetch
   - fd
   - bat
   - eza
@@ -117,6 +119,7 @@ dnf_packages:
   - graphviz
   - ripgrep
   - duf
+  - fastfetch
   - fd-find
   - bat
   - eza
@@ -172,6 +175,7 @@ brew_packages:
   - graphviz
   - ripgrep
   - duf
+  - fastfetch
   - fd
   - bat
   - eza

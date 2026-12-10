@@ -1,10 +1,28 @@
 ---
+- name: Add the Fastfetch PPA for Ubuntu 24.04
+  ansible.builtin.deb822_repository:
+    name: zhangsongcui3371-ubuntu-fastfetch-noble
+    types: deb
+    uris: https://ppa.launchpadcontent.net/zhangsongcui3371/fastfetch/ubuntu
+    suites: noble
+    components: main
+    signed_by: https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xEB65EE19D802F3EB1A13CFE47E2E5CB4D4865F21
+  become: true
+  register: fastfetch_ppa
+  when:
+    - ansible_facts['distribution'] == 'Ubuntu'
+    - ansible_facts['distribution_release'] == 'noble'
+    - "'fastfetch' in apt_packages and 'fastfetch' not in apt_packages_exclude"
+
 - name: Install apt packages
   ansible.builtin.apt:
-    name: "{{ (apt_packages + chromium_package) | difference(apt_packages_exclude + mtr_packages_to_skip + rust_packages_to_skip) }}"
+    name: >-
+      {{ (apt_packages + chromium_package) | difference(
+         apt_packages_exclude + mtr_packages_to_skip + rust_packages_to_skip + fastfetch_packages_to_skip) }}
     state: present
     update_cache: true
-    cache_valid_time: 3600
+    # A previous run could have added the PPA before refreshing its index.
+    cache_valid_time: "{{ 3600 if fastfetch_ppa is skipped else 0 }}"
   become: true
   vars:
     chromium_package: "{{ ['chromium'] if chromium_source == 'apt' else [] }}"
@@ -12,6 +30,8 @@
     mtr_packages_to_skip: "{{ ['mtr-tiny'] if mtr_binary.stat.executable | default(false) else [] }}"
     # System Rustup owns the rustc and cargo command paths.
     rust_packages_to_skip: "{{ ['rustc', 'cargo'] if rustup_binary.stat.executable | default(false) else [] }}"
+    # Check mode cannot see packages from a source it is only simulating.
+    fastfetch_packages_to_skip: "{{ ['fastfetch'] if ansible_check_mode and fastfetch_ppa is changed else [] }}"
 
 - name: Expose fd and bat under their upstream names
   ansible.builtin.file:
