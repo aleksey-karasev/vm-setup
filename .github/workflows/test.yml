@@ -38,7 +38,7 @@ jobs:
       VM_SETUP_REPO: ${{ github.workspace }}
       VM_SETUP_REF: ${{ github.sha }}
       EXTRA_VARS: >-
-        {"brew_packages": ["fish", "fd", "bat", "fzf", "zoxide", "git-lfs", "git-delta", "shellcheck",
+        {"brew_packages": ["fish", "fastfetch", "fd", "bat", "fzf", "zoxide", "git-lfs", "git-delta", "shellcheck",
         "shfmt", "just", "libpq", "restic", "tmux", "micro", "sqlite", "wget", "openssh", "mtr", "fail2ban",
         "go", "rust"], "brew_casks": ["kitty"], "uv_python_versions": ["3.13"],
         "uv_tools": ["visidata", "harlequin --python 3.13", "ansible-lint --python 3.13"]}

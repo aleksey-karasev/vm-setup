@@ -57,11 +57,11 @@ fail the play; failures are not treated as successful no-ops.
 
 | Tag | Installs | Source |
 | --- | --- | --- |
-| `apt` | Fish, Kitty, ffmpeg, inkscape, pandoc, texlive-full, graphviz, ripgrep, duf, fd, bat, eza, fzf, zoxide, jq, tree, hyperfine, tmux, micro, sqlite3, SSH client, dig, lsof, iptables, mtr, ufw, Fail2Ban, netstat, psql, git-lfs, git-delta, ShellCheck, shfmt, just, 7zip, wget, rsync, restic, zip, build-essential, Go, rustc, Cargo, cmake, pkg-config | apt |
+| `apt` | Fish, Kitty, ffmpeg, inkscape, pandoc, texlive-full, graphviz, ripgrep, duf, Fastfetch, fd, bat, eza, fzf, zoxide, jq, tree, hyperfine, tmux, micro, sqlite3, SSH client, dig, lsof, iptables, mtr, ufw, Fail2Ban, netstat, psql, git-lfs, git-delta, ShellCheck, shfmt, just, 7zip, wget, rsync, restic, zip, build-essential, Go, rustc, Cargo, cmake, pkg-config | apt |
 | `snap` | drawio, btop, procs, dust, chromium | snap (chromium: apt on Debian) |
 | `pacman` | on Arch, everything in the `apt` and `snap` rows, and bash-completion | pacman |
 | `dnf` | on Fedora, equivalents of the `apt` row, bash-completion, btop, procs, dust and chromium | Fedora repositories |
-| `brew` | on macOS, Fish and the other CLI tools, plus Kitty, Inkscape, draw.io and Ungoogled Chromium applications | Homebrew formulae and casks |
+| `brew` | on macOS, Fish, Fastfetch and the other CLI tools, plus Kitty, Inkscape, draw.io and Ungoogled Chromium applications | Homebrew formulae and casks |
 | `docker` | Docker Engine, buildx and compose plugins (macOS: Docker CLI and Colima) | Docker's apt/RPM repository (Arch: pacman; macOS: Homebrew) |
 | `gh` | GitHub CLI | GitHub's apt repository (Arch: pacman; Fedora: dnf; macOS: Homebrew) |
 | `uv` | uv, Python 3.9 to 3.14, the tools in `uv_tools` including Ansible Lint, VisiData and Harlequin | uv installer and PyPI |
@@ -80,6 +80,9 @@ fail the play; failures are not treated as successful no-ops.
 
 `fd` and `bat` are linked into `~/.local/bin`, because apt installs them as
 `fdfind` and `batcat`.
+
+Run `fastfetch` to display system information. Ubuntu 24.04 installs it from
+the upstream PPA. [Fastfetch PPA](https://launchpad.net/~zhangsongcui3371/+archive/ubuntu/fastfetch)
 
 Kitty opens an interactive Fish session with a Dracula palette.
 SSH and other terminals keep the account's login shell,

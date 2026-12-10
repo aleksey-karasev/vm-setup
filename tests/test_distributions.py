@@ -309,13 +309,13 @@ class DistributionTasks(unittest.TestCase):
                  lazygit_installed=True, lazydocker_version="", yq_installed=True, mtr_installed=False,
                  rustup_installed=False, release_installed=("actionlint", "dive"),
                  starship_version="", rtk_version="", rtk_edition="", empty_font_response=False,
-                 gather_facts=False, **variables):
+                 gather_facts=False, distribution_release="noble", **variables):
         facts = {
             "distribution": distro,
             "os_family": {"Fedora": "RedHat", "Archlinux": "Archlinux", "MacOSX": "Darwin"}.get(distro, "Debian"),
             "distribution_version": "44" if distro == "Fedora" else "24.04",
             "distribution_major_version": "44" if distro == "Fedora" else "24",
-            "distribution_release": "noble", "architecture": architecture,
+            "distribution_release": distribution_release, "architecture": architecture,
             "kernel": "test-kernel", "user_id": "dev", "service_mgr": "launchd" if distro == "MacOSX" else "systemd",
         }
         settings = dict(ansible_facts=facts, home=str(self.base / "home"),
@@ -455,7 +455,7 @@ class DistributionTasks(unittest.TestCase):
                 shellcheck_package = "ShellCheck" if tag == "dnf" else "shellcheck"
                 required = {
                     "tmux", "micro", sqlite, ssh, "wget", "git", "git-delta",
-                    shellcheck_package, "shfmt", "just",
+                    shellcheck_package, "shfmt", "just", "fastfetch",
                 }
                 self.assertTrue(required.issubset(packages), packages)
                 self.assertTrue({"curl", "/usr/bin/curl"}.intersection(packages), packages)
@@ -463,6 +463,26 @@ class DistributionTasks(unittest.TestCase):
                 self.assertTrue(toolchain_packages[tag].issubset(packages), packages)
                 if tag == "brew":
                     self.assertFalse({"iptables", "iptables-nft", "ufw", "net-tools"}.intersection(packages), packages)
+
+    def test_fastfetch_ppa_only_for_ubuntu_noble_when_selected(self):
+        for distro, release, excludes, add_ppa in (
+            ("Ubuntu", "noble", [], True),
+            ("Ubuntu", "noble", ["fastfetch"], False),
+            ("Ubuntu", "resolute", [], False),
+            ("Debian", "trixie", [], False),
+        ):
+            with self.subTest(distro=distro, release=release, excludes=excludes):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook(distro, tags="apt", distribution_release=release,
+                                      apt_packages_exclude=excludes)
+                install = next(call["arguments"] for call in calls if call["name"] == "Install apt packages")
+                ppas = [call for call in calls if call["module"] == "ansible.builtin.deb822_repository"]
+                self.assertEqual("fastfetch" in install["name"], "fastfetch" not in excludes)
+                self.assertEqual(len(ppas), int(add_ppa))
+                self.assertEqual(int(install["cache_valid_time"]), 0 if add_ppa else 3600)
+                if add_ppa:
+                    self.assertEqual(ppas[0]["arguments"]["suites"], "noble")
+                    self.assertTrue(install["update_cache"])
 
     def test_preserve_existing_mtr_on_debian_and_arch(self):
         for distro, tag, package in (("Debian", "apt", "mtr-tiny"), ("Archlinux", "pacman", "mtr")):
