@@ -47,9 +47,11 @@ output="$("${clean_env[@]}" "$fish_bin" -c '
 test "$output" = 42
 
 "${clean_env[@]}" "$fish_bin" -lic '
+    test "$fish_color_normal[1]" = f8f8f2; or exit 1
+    test "$fish_color_command[1]" = 8be9fd; or exit 1
     test "$STARSHIP_SHELL" = fish; or exit 1
     functions -q z zi fzf-history-widget; or exit 1
     bind \cr | string match -q "*fzf-history-widget*"; or exit 1
     z "$HOME"; and test "$PWD" = "$HOME"
 '
-echo "Kitty palette, Fish CLI paths and bindings, and Bash script checks passed."
+echo "Dracula palettes, Fish CLI paths and bindings, and Bash script checks passed."
