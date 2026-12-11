@@ -92,7 +92,8 @@ Fish with `fish` in another terminal or open Bash with `kitty /bin/bash`.
 The native package tag (`apt`, `pacman`, `dnf` or `brew`) installs and configures
 both tools. Fish loads the playbook's CLI paths from `fish/conf.d/vm-setup.fish`
 under the user's configuration directory (`$XDG_CONFIG_HOME` or `~/.config`).
-Interactive Fish sessions enable fzf bindings, zoxide and Starship when installed.
+Interactive Fish sessions load Fish's built-in Dracula theme and enable fzf
+bindings, zoxide and Starship when installed.
 Kitty includes the bundled palette through a managed block in `kitty.conf` and
 honors `KITTY_CONFIG_DIRECTORY`. [Dracula preset](files/kitty-dracula.conf)
 To skip either package, add it to the native package exclusion list. On macOS,

@@ -9,6 +9,8 @@ set -q PNPM_HOME; or set -gx PNPM_HOME {{ pnpm_home | quote }}
 fish_add_path --path {{ local_bin | quote }} "$PNPM_HOME/bin"
 
 if status is-interactive
+    fish_config theme choose Dracula
+
     if command -q fzf
         if functions -q fzf_key_bindings
             # Ubuntu 24.04 ships this autoloaded function with fzf.
