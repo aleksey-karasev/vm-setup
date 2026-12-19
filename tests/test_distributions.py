@@ -531,14 +531,13 @@ class DistributionTasks(unittest.TestCase):
                 self.assertTrue(rust_packages.isdisjoint(packages), packages)
 
     def test_default_uv_tools_on_every_distribution(self):
-        excluded_packages = {"fastapi", "polars", "polars-cli", "typer", "uvicorn"}
+        excluded_packages = {"fastapi", "polars", "polars-cli", "typer", "uvicorn", "visidata"}
         for distro in ("Ubuntu", "Debian", "Archlinux"):
             with self.subTest(distro=distro):
                 self.log.unlink(missing_ok=True)
                 calls = self.playbook(distro, tags="uv")
                 installs = [call["arguments"] for call in calls
                             if call["name"] == "Install uv tools"]
-                self.assertIn(f"{self.base}/home/.local/bin/uv tool install visidata", installs)
                 self.assertIn(f"{self.base}/home/.local/bin/uv tool install harlequin --python 3.13", installs)
                 self.assertIn(f"{self.base}/home/.local/bin/uv tool install ansible-lint --python 3.13", installs)
                 packages = {shlex.split(command)[3].partition("[")[0] for command in installs}

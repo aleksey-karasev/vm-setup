@@ -10,7 +10,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for tool in curl wget git delta shellcheck shfmt sqlite3 micro fastfetch yq vd visidata harlequin \
+for tool in curl wget git delta shellcheck shfmt sqlite3 micro fastfetch yq harlequin \
             actionlint ansible-lint dive just watchexec direnv; do
   echo "+ $tool --version"
   "$tool" --version >/dev/null
@@ -67,11 +67,6 @@ test "$(yq '.tool' "$test_directory/data.yml")" = vm-setup
 yq -i '.count += 40' "$test_directory/data.yml"
 yq -o=json '.' "$test_directory/data.yml" >"$test_directory/data.json"
 test "$(yq '.count' "$test_directory/data.json")" = 42
-
-printf 'name,value\nfirst,20\nsecond,22\n' >"$test_directory/data.csv"
-printf 'name\tvalue\nfirst\t20\nsecond\t22\n' >"$test_directory/expected.tsv"
-vd --config /dev/null --batch "$test_directory/data.csv" --output "$test_directory/data.tsv"
-diff "$test_directory/expected.tsv" "$test_directory/data.tsv"
 
 tmux -S "$test_directory/tmux.sock" -f /dev/null new-session -d -s vm-setup-test 'sleep 60'
 tmux -S "$test_directory/tmux.sock" has-session -t vm-setup-test

@@ -138,7 +138,6 @@ uv_tools:
   - taplo
   - yt-dlp
   - markitdown
-  - visidata
   # Use a managed Python with wheels for Harlequin's native dependencies.
   - harlequin --python 3.13
 
