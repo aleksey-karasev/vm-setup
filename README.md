@@ -21,6 +21,22 @@ The script installs `ansible-core` and `git`, clones this repo to
 if one is needed. Log out and back in afterwards to get the new `PATH` and the
 `docker` group. Without curl, `wget -qO-` does the same.
 
+## Check the installation
+
+```bash
+vm-setup doctor
+```
+
+Doctor looks for installed commands on your `PATH` and checks whether Docker
+is active on systems running systemd. It lists missing commands by group
+and exits with status 1 if any check fails. It uses the system Python and
+PyYAML installed with `ansible-core` and runs without sudo or downloads.
+
+The checks use the full setup for your distribution with overrides from
+`~/.config/vm-setup/vars.yml`, including package exclusions and the saved
+NVIDIA setting. Doctor cannot see one-time `--tags`, `--skip-tags` or `-e`
+arguments from previous runs, so it may report tools you chose to skip.
+
 ## Update
 
 ```bash
@@ -199,9 +215,10 @@ as `cuda-drivers` for older GPUs or `cuda-toolkit-12-8` to pin CUDA. On Arch,
 `nvidia-open` is built for the `linux` kernel: use `nvidia-open-lts` for
 `linux-lts`, or `nvidia-open-dkms` and the kernel's headers for any other.
 
-To add a tool, put it in the matching list in `vars/main.yml`. For a
-`curl | sh` installer, import `tasks/tool.yml` in `local.yml` as shown in the
-Rclone task.
+To add a tool, put it in the matching list in `vars/main.yml`. If its command
+name differs from the package name, add it to `PACKAGE_COMMANDS` in
+[doctor.py](doctor.py). For a `curl | sh` installer, import `tasks/tool.yml` in
+`local.yml` as shown in the Rclone task.
 
 The Starship powerline prompt uses the official Dracula palette, with pink
 identity and Git accents, a purple directory segment, cyan language segments,
@@ -238,8 +255,8 @@ Every push to `main` runs [the test workflow](.github/workflows/test.yml):
 
 - `ubuntu:24.04`, `ubuntu:26.04`, `debian:13` and `archlinux:latest`
   boot as clean systemd containers with a sudo password, install the full default
-  set, must change nothing on a second run, and then execute every installed
-  tool ([tests/check.sh](tests/check.sh)).
+  set, must change nothing on a second run, and then run `vm-setup doctor`
+  and exercise the installed tools ([tests/check.sh](tests/check.sh)).
   The Debian job also checks that Snap is absent. On Ubuntu, the test user
   has a persistent systemd user manager and session bus so that
   snaps using `core26` can [track application processes](https://canonical.com/lxd/docs/default/reference/release-notes/6/release-notes-6.9/#strict-process-tracking-failures-with-core26-snap-base).

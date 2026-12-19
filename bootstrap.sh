@@ -33,6 +33,29 @@ main() {
       ;;
   esac
 
+  if [[ ${1:-} == doctor ]]; then
+    if [ "$#" -eq 2 ] && [[ $2 == -h || $2 == --help ]]; then
+      echo "vm-setup doctor checks the local installation without making changes."
+      return 0
+    fi
+    if [ "$#" -gt 1 ]; then
+      echo "vm-setup doctor takes no arguments." >&2
+      return 2
+    fi
+
+    # Follow the installed symlink. A piped bootstrap has no source path.
+    local doctor="$CHECKOUT/doctor.py" bootstrap
+    if [[ -z ${VM_SETUP_DIR:-} && -n ${BASH_SOURCE[0]:-} ]]; then
+      bootstrap="$(realpath "${BASH_SOURCE[0]}")"
+      doctor="${bootstrap%/*}/doctor.py"
+    fi
+    if [[ ! -r $doctor || ! -x /usr/bin/python3 ]]; then
+      echo "vm-setup doctor needs a local vm-setup checkout and system Python 3. Run vm-setup first." >&2
+      return 1
+    fi
+    exec /usr/bin/python3 -B "$doctor" "$ID" "$MACHINE_VARS"
+  fi
+
   for arg in "$@"; do
     case "$arg" in
       --nvidia) remember nvidia_enabled true ;;

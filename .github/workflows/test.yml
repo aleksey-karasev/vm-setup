@@ -92,6 +92,7 @@ jobs:
       - name: Installed tools run
         if: inputs.args == ''
         run: |
+          docker exec --user dev machine bash -li -c 'vm-setup doctor'
           docker exec --user dev --env XDG_RUNTIME_DIR="/run/user/$(id -u)" \
             machine bash -li /repo/tests/check.sh --nvidia
 

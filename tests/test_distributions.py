@@ -141,6 +141,102 @@ class Bootstrap(unittest.TestCase):
         self.assertNotIn("--no-nvidia", calls[-1])
 
 
+class Doctor(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+        self.bin = self.home / ".local/bin"
+        self.bin.mkdir(parents=True)
+        self.settings = self.home / ".config/vm-setup/vars.yml"
+        self.settings.parent.mkdir(parents=True)
+        checkout = self.home / "custom checkout"
+        checkout.mkdir()
+        (checkout / "vars").symlink_to(ROOT / "vars")
+        script = (ROOT / "bootstrap.sh").read_text()
+        script = script.replace("/etc/os-release", str(self.home / "os-release"))
+        script = script.replace("/usr/bin/python3", sys.executable)
+        bootstrap = checkout / "bootstrap.sh"
+        bootstrap.write_text(script)
+        bootstrap.chmod(0o755)
+        (self.bin / "vm-setup").symlink_to(bootstrap)
+        doctor = (ROOT / "doctor.py").read_text()
+        doctor = doctor.replace("/run/systemd/system", str(self.home / "systemd"))
+        doctor = doctor.replace("/usr/sbin:/sbin", str(self.home / "sbin"))
+        (checkout / "doctor.py").write_text(doctor)
+
+        for tool in ("bash", "realpath"):
+            (self.bin / tool).symlink_to(shutil.which(tool))
+        # None of the installed tools or bootstrap commands should run.
+        stub = self.bin / "stub"
+        stub.write_text('#!/bin/sh\necho "$0" >> "$HOME/calls"\nexit 99\n')
+        stub.chmod(0o755)
+        for tool in ("sudo", "apt-get", "pacman", "ansible-pull", "git", "curl", "rg", "fd",
+                     "drawio", "dust", "uv", "python3.12", "hf", "httpx2", "pnpm", "node",
+                     "gh", "docker", "rtk", "rclone", "duckdb", "lazydocker", "lazygit",
+                     "yq", "actionlint", "dive", "watchexec", "starship"):
+            (self.bin / tool).symlink_to(stub)
+
+    def doctor(self, distro, *args, status=0):
+        (self.home / "os-release").write_text(f"ID={distro}\n")
+        before = self.settings.read_bytes() if self.settings.exists() else None
+        result = subprocess.run(
+            ["vm-setup", "doctor", *args], cwd=self.home,
+            env={"HOME": str(self.home), "PATH": str(self.bin)},
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        self.assertFalse((self.home / "calls").exists())
+        self.assertEqual(self.settings.read_bytes() if self.settings.exists() else None, before)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def test_installed_command_uses_machine_settings_without_running_setup(self):
+        (self.home / "sbin").mkdir()
+        (self.home / "sbin/ufw").symlink_to(self.bin / "stub")
+        self.settings.write_text(yaml.safe_dump({
+            "apt_packages": ["ripgrep", "fd-find", "ufw", "texlive-full"], "debian_apt_packages": [],
+            "apt_packages_exclude": ["texlive-full", "chromium"], "uv_python_versions": ["3.12"],
+            "uv_tools": ["huggingface-hub", "httpx2[cli] --python 3.12"],
+        }))
+        output = self.doctor("debian")
+        self.assertIn("All checks passed", output)
+        self.assertNotIn("snap", output)
+        self.assertNotIn("NVIDIA", output)
+        self.assertNotIn("Docker service", output)
+
+        (self.home / "systemd").mkdir()
+        systemctl = self.bin / "systemctl"
+        systemctl.write_text('#!/bin/sh\n[ "$*" = "is-active --quiet docker.service" ]\n')
+        systemctl.chmod(0o755)
+        self.assertIn("[OK] Docker service", self.doctor("debian"))
+        systemctl.write_text("#!/bin/sh\nexit 3\n")
+        output = self.doctor("debian", status=1)
+        self.assertIn("[FAIL] Docker service", output)
+        self.assertNotIn("install missing tools", output)
+
+    def test_reports_multiple_issues_and_respects_distribution(self):
+        self.settings.write_text("nvidia_enabled: true\npacman_packages_exclude: [kitty]\n")
+        (self.bin / "uv").unlink()
+        (self.bin / "node").unlink()
+        for distro in ("ubuntu", "arch"):
+            with self.subTest(distro=distro):
+                output = self.doctor(distro, status=1)
+                self.assertRegex(output, r"\[FAIL\] Python .*\buv\b")
+                self.assertIn("[FAIL] Node.js", output)
+                self.assertIn("nvcc", output)
+                self.assertEqual("snap" in output, distro == "ubuntu")
+                self.assertEqual("kitty" in output, distro == "ubuntu")
+                self.assertEqual("pacman" in output, distro == "arch")
+
+    def test_doctor_rejects_setup_flags_without_saving_them(self):
+        self.assertIn("vm-setup doctor", self.doctor("ubuntu", "--help"))
+        self.assertIn("takes no arguments", self.doctor("ubuntu", "--nvidia", status=2))
+
+    def test_invalid_settings_are_reported(self):
+        self.settings.write_text("uv_tools: [\n")
+        self.assertIn(str(self.settings), self.doctor("debian", status=1))
+
+
 class DistributionTasks(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="vm-setup-routing-")
