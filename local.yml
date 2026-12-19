@@ -213,7 +213,7 @@
             - "'/Applications/Chromium.app/Contents/MacOS/Chromium' is exists"
           tags: [brew]
 
-        - name: Shell history, fzf, zoxide and Git LFS
+        - name: Shell history, fzf, zoxide, direnv and Git LFS
           ansible.builtin.import_tasks: tasks/shell.yml
           tags: [shell]
 
@@ -304,6 +304,21 @@
             release_tool: dive
             release_repository: wagoodman/dive
           tags: [dive]
+
+        - name: Watchexec
+          ansible.builtin.import_tasks: tasks/github_release.yml
+          vars:
+            release_tool: watchexec
+            release_repository: watchexec/watchexec
+            release_executable: "{{ local_bin }}/watchexec"
+            release_version_pattern: '^watchexec (\S+)'
+            release_asset_platform: >-
+              {{ {'x86_64': 'x86_64', 'aarch64': 'aarch64', 'arm64': 'aarch64'}.get(release_architecture, '') }}
+            watchexec_dir: "watchexec-{{ release_version }}-{{ release_platform }}-unknown-linux-musl"
+            release_archive_name: "{{ watchexec_dir }}.tar.xz"
+            release_checksum_file: "{{ release_archive }}.sha256"
+            release_archive_member: "{{ watchexec_dir }}/watchexec"
+          tags: [watchexec]
 
         - name: Rclone on macOS
           ansible.builtin.import_tasks: tasks/homebrew.yml

@@ -57,7 +57,7 @@ fail the play; failures are not treated as successful no-ops.
 
 | Tag | Installs | Source |
 | --- | --- | --- |
-| `apt` | Fish, Kitty, ffmpeg, inkscape, pandoc, texlive-full, graphviz, ripgrep, duf, Fastfetch, fd, bat, eza, fzf, zoxide, jq, tree, hyperfine, tmux, micro, sqlite3, SSH client, dig, lsof, iptables, mtr, ufw, Fail2Ban, netstat, psql, git-lfs, git-delta, ShellCheck, shfmt, just, 7zip, wget, rsync, restic, zip, build-essential, Go, rustc, Cargo, cmake, pkg-config | apt |
+| `apt` | Fish, Kitty, ffmpeg, inkscape, pandoc, texlive-full, graphviz, ripgrep, duf, Fastfetch, fd, bat, eza, fzf, zoxide, direnv, jq, tree, hyperfine, tmux, micro, sqlite3, SSH client, dig, lsof, iptables, mtr, ufw, Fail2Ban, netstat, psql, git-lfs, git-delta, ShellCheck, shfmt, just, 7zip, wget, rsync, restic, zip, build-essential, Go, rustc, Cargo, cmake, pkg-config | apt |
 | `snap` | drawio, btop, procs, dust, chromium | snap (chromium: apt on Debian) |
 | `pacman` | on Arch, everything in the `apt` and `snap` rows, and bash-completion | pacman |
 | `dnf` | on Fedora, equivalents of the `apt` row, bash-completion, btop, procs, dust and chromium | Fedora repositories |
@@ -73,8 +73,9 @@ fail the play; failures are not treated as successful no-ops.
 | `yq` | Mike Farah's yq YAML/JSON processor | official GitHub release on Linux; Homebrew on macOS |
 | `actionlint` | GitHub Actions workflow checker | official GitHub release on Linux; Homebrew on macOS |
 | `dive` | Docker image layer explorer | official GitHub release on Linux; Homebrew on macOS |
+| `watchexec` | Run a command when files change | official GitHub release on Linux, Homebrew on macOS |
 | `starship` | starship, its config and bash init; zsh init on macOS | official GitHub release, `files/starship.toml` |
-| `shell` | 100k-line shared history, fzf key bindings and zoxide init in bash (also zsh on macOS), Git LFS in `~/.gitconfig` | shell configuration, `git lfs install` |
+| `shell` | 100k-line shared history, fzf key bindings, zoxide and direnv in bash (also zsh on macOS), Git LFS in `~/.gitconfig` | shell configuration, `git lfs install` |
 | `fonts` | Nerd Fonts in `nerd_fonts` | latest GitHub release |
 | `nvidia` | driver, CUDA toolkit, container toolkit, nvtop (opt-in) | NVIDIA's apt/RPM repositories (Arch: pacman) |
 
@@ -93,7 +94,7 @@ The native package tag (`apt`, `pacman`, `dnf` or `brew`) installs and configure
 both tools. Fish loads the playbook's CLI paths from `fish/conf.d/vm-setup.fish`
 under the user's configuration directory (`$XDG_CONFIG_HOME` or `~/.config`).
 Interactive Fish sessions load Fish's built-in Dracula theme and enable fzf
-bindings, zoxide and Starship when installed.
+bindings, zoxide, Starship and direnv when installed.
 Kitty includes the bundled palette through a managed block in `kitty.conf` and
 honors `KITTY_CONFIG_DIRECTORY`. [Dracula preset](files/kitty-dracula.conf)
 To skip either package, add it to the native package exclusion list. On macOS,
@@ -143,6 +144,11 @@ enables zoxide's `z` command for directory jumping and `zi` for interactive
 selection with fzf, alongside fzf's key bindings. On Ubuntu 24.04, fzf's key
 bindings load from the packaged script because its version predates `fzf --bash`.
 
+[direnv](https://direnv.net/docs/installation.html) installs through `apt`,
+`pacman`, `dnf` or `brew`. The `shell` tag enables the [direnv hook](https://direnv.net/docs/hook.html)
+in interactive Bash on every system and Zsh on macOS. Review a project's
+`.envrc` before running `direnv allow` in that directory.
+
 `psql` is installed from `postgresql-client` on Ubuntu/Debian and
 `postgresql-libs` on Arch and `postgresql` on Fedora. These packages install the
 PostgreSQL client tools.
@@ -167,9 +173,9 @@ macOS uses Homebrew formulae for CLI packages, including `texlive`, `libpq`
 (PostgreSQL client tools), `sevenzip` (`7zz`), and `gnu-tar` for font extraction.
 Compiler tools come from Xcode Command Line Tools. The `brew` tag installs and
 upgrades the configured formulae and casks; component tags such as `gh`, `docker`,
-`rclone`, `lazydocker`, `lazygit`, `yq`, `actionlint` and `dive` manage their own
-formulae. With `upgrade=false`, installed packages are left alone and Homebrew
-metadata is not refreshed.
+`rclone`, `lazydocker`, `lazygit`, `yq`, `actionlint`, `dive` and `watchexec` manage
+their own formulae. With `upgrade=false`, installed packages are left alone and
+Homebrew metadata is not refreshed.
 Homebrew's [Chromium cask is disabled](https://formulae.brew.sh/cask/chromium),
 so macOS installs [Ungoogled Chromium](https://formulae.brew.sh/cask/ungoogled-chromium)
 and exposes its executable as `chromium`.
@@ -179,10 +185,10 @@ the latest official x86_64 or ARM64 release into `~/.local/bin`; macOS uses its
 Homebrew formula. Run `vm-setup --tags lazygit` to install or update it alone.
 With `upgrade=false`, an existing installation is kept.
 
-On Linux, `lazydocker`, `actionlint` and `dive` verify official release archives
-with SHA-256 before installing to `~/.local/bin`. Lazydocker skips the archive
-download when the installed version matches the latest release. With
-`upgrade=false`, all three tags keep existing installations.
+On Linux, `lazydocker`, `actionlint`, `dive` and [Watchexec](https://github.com/watchexec/watchexec/releases)
+verify official release archives with SHA-256 before installing to `~/.local/bin`.
+Lazydocker and Watchexec skip the download when the installed version matches
+the latest release. With `upgrade=false`, all four tags keep existing installations.
 
 The macOS `docker` tag installs Docker CLI, buildx, compose and
 [Colima](https://github.com/abiosoft/colima), starts Colima's default Linux VM,
@@ -290,8 +296,9 @@ Every push to `main` runs [the test workflow](.github/workflows/test.yml):
 - The hosted macOS 15 runner executes the offline regression suite and installs
   a small Homebrew package set (including restic, tmux, micro, SQLite, OpenSSH,
   git-delta, ShellCheck, shfmt and `just`), Go, Rust, VisiData, Harlequin, Ansible Lint,
-  yq, GitHub CLI, Lazygit, actionlint, Dive, Fish, Kitty, pnpm, Node.js, Starship
-  and fonts. It checks an unchanged rerun and exercises Fish, zsh and bash.
+  yq, GitHub CLI, Lazygit, actionlint, Dive, Watchexec, direnv, Fish, Kitty, pnpm,
+  Node.js, Starship and fonts. It checks an unchanged rerun and exercises Fish,
+  zsh and bash.
   The remaining macOS packages, interactive GUI windows and Colima VM startup
   require a separate test run.
 
@@ -308,10 +315,11 @@ test data and removes the repository afterwards. Run it locally with
 [tests/check_cli_tools.sh](tests/check_cli_tools.sh) verifies the requested CLI
 commands and exercises a SQLite database, an empty Git repository, a `just`
 recipe, YAML editing and JSON conversion with Mike Farah's yq, CSV-to-TSV
-conversion with VisiData, and a tmux session on a private socket. It runs
-Harlequin's bundled adapters against temporary SQLite and DuckDB databases,
-checks persistence, and opens the SQL editor headlessly. All test data is
-temporary.
+conversion with VisiData, and a tmux session on a private socket. It checks that
+Watchexec responds to a file change and direnv loads an approved `.envrc` in
+a temporary home. It runs Harlequin's bundled adapters against temporary
+SQLite and DuckDB databases, checks persistence, and opens the SQL editor
+headlessly. All test data is temporary.
 
 [tests/check_language_tools.sh](tests/check_language_tools.sh) creates a Go
 module, installs and runs its executable, then builds and runs a Cargo project

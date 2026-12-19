@@ -57,6 +57,7 @@
             (release_installed.stdout | regex_findall(release_version_pattern, multiline=true)
              | first | default('')) != release_version
           vars:
+            release_binary: "{{ release_archive_member | default(release_tool) }}"
             # Start each download with a fresh GitHub asset redirect.
             release_query: "?vm_setup={{ release_stage.path | basename }}"
           block:
@@ -86,12 +87,12 @@
                 src: "{{ release_stage.path }}/{{ release_archive }}"
                 dest: "{{ release_stage.path }}"
                 remote_src: true
-                include: ["{{ release_tool }}"]
+                include: ["{{ release_binary }}"]
               changed_when: false
 
             - name: "Install the {{ release_tool }} binary"
               ansible.builtin.copy:
-                src: "{{ release_stage.path }}/{{ release_tool }}"
+                src: "{{ release_stage.path }}/{{ release_binary }}"
                 dest: "{{ release_executable | default(local_bin ~ '/' ~ release_tool) }}"
                 remote_src: true
                 mode: "0755"

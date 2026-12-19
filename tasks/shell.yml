@@ -89,6 +89,17 @@
       fi
     create: true
 
+- name: Enable direnv in interactive shells
+  ansible.builtin.blockinfile:
+    path: "{{ home }}/.{{ item }}rc"
+    marker: "# {mark} direnv (managed by vm-setup)"
+    block: |
+      if [[ $- == *i* ]] && command -v direnv >/dev/null 2>&1; then
+        eval "$(direnv hook {{ item }})"
+      fi
+    create: true
+  loop: "{{ ['bash', 'zsh'] if ansible_facts['os_family'] == 'Darwin' else ['bash'] }}"
+
 - name: Set up Git LFS
   ansible.builtin.shell: git config --global --get filter.lfs.process || git lfs install --skip-repo
   register: git_lfs_install

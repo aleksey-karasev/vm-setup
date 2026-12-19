@@ -11,7 +11,7 @@ cleanup() {
 trap cleanup EXIT
 
 for tool in curl wget git delta shellcheck shfmt sqlite3 micro fastfetch yq vd visidata harlequin \
-            actionlint ansible-lint dive just; do
+            actionlint ansible-lint dive just watchexec direnv; do
   echo "+ $tool --version"
   "$tool" --version >/dev/null
 done
@@ -40,6 +40,25 @@ sum left right:
     @echo $(({{left}} + {{right}}))
 EOF
 test "$(just --justfile "$test_directory/justfile" sum 20 22)" = 42
+
+(
+  cd -P "$test_directory"
+  # Keep the test approval out of the user's direnv state.
+  printf 'export VM_SETUP_DIRENV=42\n' >.envrc
+  env -i HOME="$PWD" PATH="$PATH" direnv allow .
+  test "$(env -i HOME="$PWD" PATH="$PATH" direnv exec . printenv VM_SETUP_DIRENV)" = 42
+
+  mkdir watched
+  # Retry through watcher startup. Closing stdin stops watchexec even on timeout.
+  {
+    for ((attempt = 0; attempt < 50; attempt++)); do
+      if [[ -f triggered ]]; then break; fi
+      echo change >>watched/input
+      sleep 0.2
+    done
+  } | watchexec --postpone --stdin-quit --watch watched --shell=none -- touch triggered
+  test -f triggered
+)
 
 case "$(yq --version)" in
   *github.com/mikefarah/yq/*) ;;

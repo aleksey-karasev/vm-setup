@@ -17,6 +17,7 @@ apt_packages:
   - kitty
   - fzf
   - zoxide
+  - direnv
   - jq
   - tree
   - hyperfine
@@ -72,6 +73,7 @@ pacman_packages:
   - kitty
   - fzf
   - zoxide
+  - direnv
   - jq
   - tree
   - hyperfine
@@ -127,6 +129,7 @@ dnf_packages:
   - kitty
   - fzf
   - zoxide
+  - direnv
   - jq
   - tree
   - hyperfine
@@ -182,6 +185,7 @@ brew_packages:
   - fish
   - fzf
   - zoxide
+  - direnv
   - jq
   - tree
   - hyperfine

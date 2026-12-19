@@ -35,7 +35,8 @@ chmod +x "$test_bin/check-bash-script"
 clean_env=(env -u PNPM_HOME -u STARSHIP_SHELL PATH="$test_bin:/usr/local/bin:/usr/bin:/bin" TERM=xterm-256color)
 output="$("${clean_env[@]}" "$fish_bin" -c '
     not set -q STARSHIP_SHELL; or exit 1
-    for tool in vm-setup uv fd bat psql
+    not functions -q __direnv_export_eval; or exit 1
+    for tool in vm-setup uv fd bat psql watchexec direnv
         command -q $tool; or exit 1
     end
     test (command -s pnpm) = "$PNPM_HOME/bin/pnpm"; or exit 1
@@ -50,7 +51,7 @@ test "$output" = 42
     test "$fish_color_normal[1]" = f8f8f2; or exit 1
     test "$fish_color_command[1]" = 8be9fd; or exit 1
     test "$STARSHIP_SHELL" = fish; or exit 1
-    functions -q z zi fzf-history-widget; or exit 1
+    functions -q z zi fzf-history-widget __direnv_export_eval; or exit 1
     bind \cr | string match -q "*fzf-history-widget*"; or exit 1
     z "$HOME"; and test "$PWD" = "$HOME"
 '

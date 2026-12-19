@@ -81,6 +81,7 @@ HISTFILE="$history_file" bash -ic true 2>/dev/null
 [ "$(wc -l <"$history_file")" = 3000 ]
 check bash -ic 'declare -F __fzf_history__'
 check bash -ic 'declare -F z && declare -F zi'
+check bash -ic 'declare -F _direnv_hook'
 echo "+ fc-list | grep 'JetBrainsMono Nerd Font'"
 fc-list | grep 'JetBrainsMono Nerd Font' >/dev/null
 echo "All checks passed."

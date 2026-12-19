@@ -247,6 +247,8 @@ class DistributionTasks(unittest.TestCase):
             "                return dict(changed=False, location='https://github.com/rhysd/actionlint/releases/tag/v1.7.12')\n"
             "            if '/wagoodman/dive/' in arguments['url']:\n"
             "                return dict(changed=False, location='https://github.com/wagoodman/dive/releases/tag/v0.13.1')\n"
+            "            if '/watchexec/watchexec/' in arguments['url']:\n"
+            "                return dict(changed=False, location='https://github.com/watchexec/watchexec/releases/tag/v2.9.1')\n"
             "            return dict(changed=False, location='https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.4.0')\n"
             "        if self._task.args['module'] == 'ansible.builtin.get_url':\n"
             "            if self._task.name == 'Download font archives' and os.environ['TEST_EMPTY_FONT_RESPONSE'] == '1':\n"
@@ -265,6 +267,9 @@ class DistributionTasks(unittest.TestCase):
             "        if argv and argv[0].endswith('/starship') and argv[1:] == ['--version']:\n"
             "            version = os.environ['TEST_STARSHIP_VERSION']\n"
             "            return dict(changed=False, rc=0 if version else 127, stdout=f'starship {version}\\nbranch:master')\n"
+            "        if argv and argv[0].endswith('/watchexec') and argv[1:] == ['--version']:\n"
+            "            version = os.environ['TEST_WATCHEXEC_VERSION']\n"
+            "            return dict(changed=False, rc=0 if version else 127, stdout=f'watchexec {version} (2987087c 2026-12-10) +pid1')\n"
             "        if argv and argv[0] in ('actionlint', 'dive') and argv[1:] == ['--version']:\n"
             "            return dict(changed=False, rc=0 if argv[0] in json.loads(os.environ['TEST_RELEASE_INSTALLED']) else 127)\n"
             "        if argv and argv[0].endswith('/pnpm') and 'list' in argv:\n"
@@ -308,7 +313,7 @@ class DistributionTasks(unittest.TestCase):
                  docker_status=0, docker_daemon=None,
                  lazygit_installed=True, lazydocker_version="", yq_installed=True, mtr_installed=False,
                  rustup_installed=False, release_installed=("actionlint", "dive"),
-                 starship_version="", rtk_version="", rtk_edition="", empty_font_response=False,
+                 starship_version="", watchexec_version="", rtk_version="", rtk_edition="", empty_font_response=False,
                  gather_facts=False, distribution_release="noble", **variables):
         facts = {
             "distribution": distro,
@@ -342,6 +347,7 @@ class DistributionTasks(unittest.TestCase):
                      TEST_LAZYGIT_INSTALLED="1" if lazygit_installed else "0",
                      TEST_LAZYDOCKER_VERSION=lazydocker_version,
                      TEST_STARSHIP_VERSION=starship_version,
+                     TEST_WATCHEXEC_VERSION=watchexec_version,
                      RTK_VERSION=rtk_version, RTK_EDITION=rtk_edition,
                      TEST_EMPTY_FONT_RESPONSE="1" if empty_font_response else "0",
                      TEST_YQ_INSTALLED="1" if yq_installed else "0",
@@ -392,7 +398,7 @@ class DistributionTasks(unittest.TestCase):
                     if str(call["arguments"]).startswith("pacman "):
                         self.assertEqual(call["environment"]["LC_ALL"], "C")
 
-    def test_navigation_tools_on_every_distribution(self):
+    def test_shell_tools_on_every_distribution(self):
         systems = [("Ubuntu", "apt", "x86_64"), ("Debian", "apt", "x86_64"),
                    ("Archlinux", "pacman", "x86_64"), ("Fedora", "dnf", "x86_64"),
                    ("MacOSX", "brew", "arm64"), ("MacOSX", "brew", "x86_64")]
@@ -409,7 +415,7 @@ class DistributionTasks(unittest.TestCase):
                     arguments = next(call["arguments"] for call in calls
                                      if call["name"] == f"Install {tag} packages")
                     packages = arguments["argv"][4:] if tag == "pacman" else arguments["name"]
-                self.assertTrue({"fish", "kitty", "fzf", "zoxide"}.issubset(packages))
+                self.assertTrue({"fish", "kitty", "fzf", "zoxide", "direnv"}.issubset(packages))
                 names = [call["name"] for call in calls]
                 self.assertIn("Install Fish paths and interactive integrations", names)
                 self.assertIn("Select the Kitty palette and shell", names)
@@ -420,6 +426,12 @@ class DistributionTasks(unittest.TestCase):
                 self.assertIn("Enable zoxide in bash", names)
                 self.assertEqual("Enable fzf key bindings in zsh" in names, distro == "MacOSX")
                 self.assertEqual("Enable zoxide in zsh" in names, distro == "MacOSX")
+                hooks = {Path(call["arguments"]["path"]).name: call["arguments"]["block"]
+                         for call in calls if call["name"] == "Enable direnv in interactive shells"}
+                self.assertEqual(set(hooks), {".bashrc", ".zshrc"} if distro == "MacOSX" else {".bashrc"})
+                self.assertIn("direnv hook bash", hooks[".bashrc"])
+                if distro == "MacOSX":
+                    self.assertIn("direnv hook zsh", hooks[".zshrc"])
 
     def test_required_cli_packages_on_every_distribution(self):
         systems = [("Ubuntu", "apt", "sqlite3", "openssh-client", "x86_64"),
@@ -654,7 +666,8 @@ class DistributionTasks(unittest.TestCase):
         self.assertNotIn("Install Homebrew packages", names)
 
     def test_macos_component_tags_and_colima_start(self):
-        components = [(name, name) for name in ("gh", "rclone", "lazydocker", "lazygit", "yq", "actionlint", "dive")]
+        components = [(name, name) for name in
+                      ("gh", "rclone", "lazydocker", "lazygit", "yq", "actionlint", "dive", "watchexec")]
         for tag, package in [*components, ("docker", "colima")]:
             with self.subTest(tag=tag):
                 self.log.unlink(missing_ok=True)
@@ -834,6 +847,38 @@ class DistributionTasks(unittest.TestCase):
         lookups = [call["arguments"]["url"] for call in calls if call["module"] == "ansible.builtin.uri"]
         self.assertEqual(lookups, ["https://github.com/wagoodman/dive/releases/latest"])
         self.assertIn("Install the dive binary", [call["name"] for call in calls])
+
+    def test_watchexec_linux_release_assets(self):
+        systems = [("Ubuntu", "x86_64", "x86_64"), ("Debian", "aarch64", "aarch64"),
+                   ("Archlinux", "x86_64", "x86_64"), ("Fedora", "arm64", "aarch64")]
+        base_url = "https://github.com/watchexec/watchexec/releases/download/v2.9.1"
+        binary = str(self.base / "home/.local/bin/watchexec")
+        for distro, architecture, target in systems:
+            with self.subTest(distro=distro, architecture=architecture):
+                self.log.unlink(missing_ok=True)
+                calls = {call["name"]: call for call in self.playbook(
+                    distro, tags="watchexec", architecture=architecture, upgrade=False)}
+                self.assertEqual(calls["Check installed watchexec"]["arguments"]["argv"], [binary, "--version"])
+                directory = f"watchexec-2.9.1-{target}-unknown-linux-musl"
+                archive = f"{base_url}/{directory}.tar.xz"
+                download = calls["Download and verify the watchexec archive"]["arguments"]
+                self.assertEqual(download["url"], f"{archive}?vm_setup=release-stage")
+                self.assertEqual(download["checksum"], f"sha256:{archive}.sha256?vm_setup=release-stage")
+                extract = calls["Extract the watchexec binary"]["arguments"]
+                self.assertEqual(extract["include"], [f"{directory}/watchexec"])
+                install = calls["Install the watchexec binary"]
+                self.assertEqual(install["arguments"]["src"], str(self.base / "release-stage" / directory / "watchexec"))
+                self.assertEqual(install["arguments"]["dest"], binary)
+                self.assertFalse(install["become"])
+
+    def test_watchexec_upgrade_policy(self):
+        for upgrade, version, download in ((True, "2.9.1", False), (True, "2.8.0", True), (False, "2.8.0", False)):
+            with self.subTest(upgrade=upgrade, version=version):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook(tags="watchexec", watchexec_version=version, upgrade=upgrade)
+                names = [call["name"] for call in calls]
+                self.assertEqual("Look up the latest watchexec release" in names, upgrade)
+                self.assertEqual("Download and verify the watchexec archive" in names, download)
 
     def test_unsupported_distribution_fails_before_installing(self):
         self.assertEqual(self.playbook("Rocky", success=False,
