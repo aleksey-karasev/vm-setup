@@ -4,9 +4,8 @@
   vars:
     release_tool: starship
     release_repository: starship/starship
-    release_use_homebrew: false
-    release_executable: "{{ local_bin ~ '/starship' if ansible_facts['os_family'] == 'Darwin' else '/usr/local/bin/starship' }}"
-    release_become: "{{ ansible_facts['os_family'] != 'Darwin' }}"
+    release_executable: /usr/local/bin/starship
+    release_become: true
     release_version_pattern: '^starship (\S+)$'
     release_archive_name: "starship-{{ release_platform }}.tar.gz"
     release_checksum_file: "{{ release_archive }}.sha256"
@@ -19,9 +18,7 @@
       i686: i686-unknown-linux-musl
       arm: arm-unknown-linux-musleabihf
       riscv64gc: riscv64gc-unknown-linux-musl
-    release_asset_platform: >-
-      {{ (starship_architecture ~ '-apple-darwin' if starship_architecture in ('x86_64', 'aarch64') else '')
-         if ansible_facts['os_family'] == 'Darwin' else starship_linux_targets.get(starship_architecture, '') }}
+    release_asset_platform: "{{ starship_linux_targets.get(starship_architecture, '') }}"
 
 - name: Create ~/.config
   ansible.builtin.file:
@@ -41,11 +38,3 @@
     marker: "# {mark} starship (managed by vm-setup)"
     block: eval "$(starship init bash)"
     create: true
-
-- name: Enable starship in zsh
-  ansible.builtin.blockinfile:
-    path: "{{ home }}/.zshrc"
-    marker: "# {mark} starship (managed by vm-setup)"
-    block: eval "$(starship init zsh)"
-    create: true
-  when: ansible_facts['os_family'] == 'Darwin'

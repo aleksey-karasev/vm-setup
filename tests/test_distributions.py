@@ -23,8 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class Bootstrap(unittest.TestCase):
     def bootstrap(self, distro, *, installed=False, missing_git=False, password=False,
-                  arguments=(), root=False, success=True, brew_location="path", sudo_ws_installed=False,
-                  forwarded=("--tags", "dnf,gh", "-e", "upgrade=false")):
+                  arguments=(), success=True, sudo_ws_installed=False,
+                  forwarded=("--tags", "apt,gh", "-e", "upgrade=false")):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             binaries = base / "bin"
@@ -33,17 +33,11 @@ class Bootstrap(unittest.TestCase):
             shim = binaries / "shim"
             shim.write_text(
                 f"#!{sys.executable}\n"
-                "import json, os, pathlib, shlex, subprocess, sys\n"
+                "import json, os, pathlib, subprocess, sys\n"
                 "name = pathlib.Path(sys.argv[0]).name\n"
                 "args = sys.argv[1:]\n"
-                "if name == 'uname':\n"
-                "    print('Darwin' if os.environ['TEST_DISTRO'] == 'macos' else 'Linux')\n"
-                "    sys.exit(0)\n"
                 "if name == 'id':\n"
-                "    print('1000' if os.environ['TEST_ROOT'] == '0' and (os.environ['TEST_PASSWORD'] == '1' or os.environ['TEST_DISTRO'] == 'macos') else '0')\n"
-                "    sys.exit(0)\n"
-                "if name == 'brew' and args == ['shellenv']:\n"
-                "    print('export PATH=' + shlex.quote(str(pathlib.Path(sys.argv[0]).parent)) + ':$PATH')\n"
+                "    print('1000' if os.environ['TEST_PASSWORD'] == '1' else '0')\n"
                 "    sys.exit(0)\n"
                 "with open(os.environ['TEST_LOG'], 'a') as output:\n"
                 "    output.write(json.dumps([name, *args]) + '\\n')\n"
@@ -52,51 +46,25 @@ class Bootstrap(unittest.TestCase):
                 "    if args == ['--version'] and os.environ['TEST_DISTRO'] == 'ubuntu26':\n"
                 "        print('sudo-rs 0.2.13')\n"
                 "        sys.exit(0)\n"
-                "    if args == ['-v']: sys.exit(0)\n"
                 "    sys.exit(subprocess.call(args))\n"
-                "if name == 'curl':\n"
-                "    print(os.environ['TEST_BREW_INSTALL'])\n"
-                "    sys.exit(0)\n"
-                "if name in ('dnf', 'pacman', 'apt-get', 'brew'):\n"
+                "if name in ('pacman', 'apt-get'):\n"
                 "    for tool in ('ansible-pull', 'git'):\n"
                 "        target = pathlib.Path(sys.argv[0]).parent / tool\n"
                 "        if not target.exists(): target.symlink_to(pathlib.Path(sys.argv[0]).resolve())\n"
             )
             shim.chmod(0o755)
-            for tool in ("id", "uname", "sudo", "dnf", "pacman", "apt-get", "curl"):
+            for tool in ("id", "sudo", "pacman", "apt-get"):
                 (binaries / tool).symlink_to("shim")
-            prefixes = {"arm64": base / "opt/homebrew", "intel": base / "usr/local"}
-            if brew_location == "path":
-                (binaries / "brew").symlink_to("shim")
-            elif brew_location in prefixes:
-                candidate = prefixes[brew_location] / "bin/brew"
-                candidate.parent.mkdir(parents=True)
-                candidate.symlink_to(shim)
-            install_code = (
-                "from pathlib import Path; "
-                f"target = Path({str(prefixes['arm64'] / 'bin/brew')!r}); "
-                "target.parent.mkdir(parents=True); "
-                f"target.symlink_to({str(shim)!r})"
-            )
-            installer = f"{shlex.quote(sys.executable)} -c {shlex.quote(install_code)}"
             for tool in ("env", "mkdir", "dirname", "touch", "grep", "sed", "tail"):
                 (binaries / tool).symlink_to(shutil.which(tool))
             if installed:
                 (binaries / "ansible-pull").symlink_to("shim")
             if not missing_git:
                 (binaries / "git").symlink_to("shim")
-            # Point only the release-file probes at fixture files.
             script = (ROOT / "bootstrap.sh").read_text()
-            for prefix, fixture in (("/opt/homebrew", prefixes["arm64"]),
-                                    ("/usr/local", prefixes["intel"])):
-                script = script.replace(prefix, str(fixture))
-            for name in ("arch", "fedora"):
-                marker = base / f"{name}-release"
-                if distro == name:
-                    marker.touch()
-                script = script.replace(f"/etc/{name}-release", str(marker))
             os_release = base / "os-release"
-            os_release.write_text("ID=" + ("ubuntu" if distro == "ubuntu26" else distro) + "\n")
+            if distro:
+                os_release.write_text("ID=" + ("ubuntu" if distro == "ubuntu26" else distro) + "\n")
             script = script.replace("/etc/os-release", str(os_release))
             sudo_ws = base / "sudo.ws"
             if sudo_ws_installed:
@@ -108,37 +76,38 @@ class Bootstrap(unittest.TestCase):
                 [shutil.which("bash"), str(bootstrap), *forwarded, *arguments],
                 env=dict(os.environ, PATH=str(binaries), TEST_LOG=str(log),
                          TEST_PASSWORD="1" if password else "0", TEST_DISTRO=distro,
-                         TEST_BREW_INSTALL=installer,
-                         TEST_ROOT="1" if root else "0", HOME=str(base / "home")),
+                         HOME=str(base / "home")),
                 capture_output=True, text=True, timeout=30,
             )
+            settings = base / "home/.config/vm-setup/vars.yml"
             if success:
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                if arguments:
+                    self.assertIn("nvidia_enabled: false", settings.read_text())
             else:
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Homebrew cannot run as root", result.stderr)
-            if arguments:
-                self.assertIn("nvidia_enabled: false", (base / "home/.config/vm-setup/vars.yml").read_text())
+                self.assertIn("Only Ubuntu, Debian and Arch Linux are supported", result.stderr)
+                self.assertFalse(settings.exists())
             return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
-    def test_fedora_bootstrap_and_forwarded_arguments(self):
-        calls = self.bootstrap("fedora")
-        self.assertEqual(calls[0], ["dnf", "install", "-y", "ansible-core", "git",
-                                    "/usr/bin/curl", "ca-certificates", "python3-libdnf5"])
-        self.assertEqual(calls[-1][-5:], ["--tags", "dnf,gh", "-e", "upgrade=false", "local.yml"])
+    def test_ubuntu_bootstrap_and_forwarded_arguments(self):
+        calls = self.bootstrap("ubuntu")
+        self.assertEqual(calls[0], ["apt-get", "update"])
+        self.assertEqual(calls[1], ["apt-get", "install", "-y", "ansible-core", "git", "curl", "ca-certificates"])
+        self.assertEqual(calls[-1][-5:], ["--tags", "apt,gh", "-e", "upgrade=false", "local.yml"])
         self.assertIn("--full", calls[-1])
 
     def test_existing_tools_skip_bootstrap_packages(self):
-        self.assertEqual([call[0] for call in self.bootstrap("fedora", installed=True)],
+        self.assertEqual([call[0] for call in self.bootstrap("debian", installed=True)],
                          ["ansible-pull"])
 
     def test_missing_git_installs_prerequisites(self):
-        self.assertEqual(self.bootstrap("fedora", installed=True, missing_git=True)[0][0], "dnf")
+        self.assertEqual(self.bootstrap("arch", installed=True, missing_git=True)[0][0], "pacman")
 
     def test_password_and_become_argument(self):
-        calls = self.bootstrap("fedora", password=True)
-        self.assertIn(["sudo", "dnf", "install", "-y", "ansible-core", "git",
-                       "/usr/bin/curl", "ca-certificates", "python3-libdnf5"], calls)
+        calls = self.bootstrap("arch", password=True)
+        self.assertIn(["sudo", "pacman", "-Syu", "--needed", "--noconfirm",
+                       "ansible-core", "git", "curl", "ca-certificates"], calls)
         self.assertIn("--ask-become-pass", calls[-1])
 
     def test_ubuntu26_installs_sudo_ws_when_sudo_rs_needs_a_password(self):
@@ -157,42 +126,115 @@ class Bootstrap(unittest.TestCase):
                 self.assertEqual(calls[0][0], manager)
                 self.assertEqual(calls[-1][0], "ansible-pull")
 
-    def test_macos_bootstrap_uses_homebrew_without_sudo(self):
-        calls = self.bootstrap("macos")
-        self.assertEqual(calls[0], ["brew", "install", "ansible", "git"])
-        self.assertNotIn("--ask-become-pass", calls[-1])
-        self.assertFalse(any(call[0] == "sudo" for call in calls))
-
-    def test_macos_existing_prerequisites(self):
-        self.assertEqual([call[0] for call in self.bootstrap("macos", installed=True)],
-                         ["ansible-pull"])
-        self.assertEqual(self.bootstrap("macos", installed=True, missing_git=True)[0][0], "brew")
-
-    def test_macos_rejects_root(self):
-        self.assertEqual(self.bootstrap("macos", root=True, success=False), [])
-
-    def test_macos_discovers_both_homebrew_prefixes(self):
-        for location in ("arm64", "intel"):
-            with self.subTest(location=location):
-                self.assertEqual(self.bootstrap("macos", brew_location=location)[0],
-                                 ["brew", "install", "ansible", "git"])
-
-    def test_macos_installs_missing_homebrew(self):
-        calls = self.bootstrap("macos", brew_location="missing")
-        self.assertEqual(calls[0], ["sudo", "-v"])
-        self.assertEqual(calls[1], ["curl", "-fsSL", "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"])
-        self.assertEqual(calls[2], ["brew", "install", "ansible", "git"])
-        self.assertEqual(calls[-1][0], "ansible-pull")
-
-    def test_empty_arguments_work_with_bash_32(self):
-        for distro in ("macos", "debian"):
+    def test_unsupported_or_missing_distribution_stops_before_setup(self):
+        for distro in ("rocky", ""):
             with self.subTest(distro=distro):
-                self.assertEqual(self.bootstrap(distro, installed=True, forwarded=())[-1][-1], "local.yml")
+                calls = self.bootstrap(distro, arguments=("--nvidia",), password=True, success=False)
+                self.assertEqual(calls, [])
 
-    def test_remember_flags_work_with_bsd_sed(self):
-        calls = self.bootstrap("macos", installed=True, arguments=("--nvidia", "--no-nvidia"))
+    def test_empty_arguments(self):
+        self.assertEqual(self.bootstrap("debian", installed=True, forwarded=())[-1][-1], "local.yml")
+
+    def test_remember_nvidia_flags(self):
+        calls = self.bootstrap("ubuntu", installed=True, arguments=("--nvidia", "--no-nvidia"))
         self.assertNotIn("--nvidia", calls[-1])
         self.assertNotIn("--no-nvidia", calls[-1])
+
+
+class Doctor(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+        self.bin = self.home / ".local/bin"
+        self.bin.mkdir(parents=True)
+        self.settings = self.home / ".config/vm-setup/vars.yml"
+        self.settings.parent.mkdir(parents=True)
+        checkout = self.home / "custom checkout"
+        checkout.mkdir()
+        (checkout / "vars").symlink_to(ROOT / "vars")
+        script = (ROOT / "bootstrap.sh").read_text()
+        script = script.replace("/etc/os-release", str(self.home / "os-release"))
+        script = script.replace("/usr/bin/python3", sys.executable)
+        bootstrap = checkout / "bootstrap.sh"
+        bootstrap.write_text(script)
+        bootstrap.chmod(0o755)
+        (self.bin / "vm-setup").symlink_to(bootstrap)
+        doctor = (ROOT / "doctor.py").read_text()
+        doctor = doctor.replace("/run/systemd/system", str(self.home / "systemd"))
+        doctor = doctor.replace("/usr/sbin:/sbin", str(self.home / "sbin"))
+        (checkout / "doctor.py").write_text(doctor)
+
+        for tool in ("bash", "realpath"):
+            (self.bin / tool).symlink_to(shutil.which(tool))
+        # None of the installed tools or bootstrap commands should run.
+        stub = self.bin / "stub"
+        stub.write_text('#!/bin/sh\necho "$0" >> "$HOME/calls"\nexit 99\n')
+        stub.chmod(0o755)
+        for tool in ("sudo", "apt-get", "pacman", "ansible-pull", "git", "curl", "rg", "fd",
+                     "drawio", "dust", "uv", "python3.12", "hf", "httpx2", "pnpm", "node",
+                     "gh", "docker", "rtk", "rclone", "duckdb", "lazydocker", "lazygit",
+                     "yq", "actionlint", "dive", "watchexec", "starship"):
+            (self.bin / tool).symlink_to(stub)
+
+    def doctor(self, distro, *args, status=0):
+        (self.home / "os-release").write_text(f"ID={distro}\n")
+        before = self.settings.read_bytes() if self.settings.exists() else None
+        result = subprocess.run(
+            ["vm-setup", "doctor", *args], cwd=self.home,
+            env={"HOME": str(self.home), "PATH": str(self.bin)},
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        self.assertFalse((self.home / "calls").exists())
+        self.assertEqual(self.settings.read_bytes() if self.settings.exists() else None, before)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def test_installed_command_uses_machine_settings_without_running_setup(self):
+        (self.home / "sbin").mkdir()
+        (self.home / "sbin/ufw").symlink_to(self.bin / "stub")
+        self.settings.write_text(yaml.safe_dump({
+            "apt_packages": ["ripgrep", "fd-find", "ufw", "texlive-full"], "debian_apt_packages": [],
+            "apt_packages_exclude": ["texlive-full", "chromium"], "uv_python_versions": ["3.12"],
+            "uv_tools": ["huggingface-hub", "httpx2[cli] --python 3.12"],
+        }))
+        output = self.doctor("debian")
+        self.assertIn("All checks passed", output)
+        self.assertNotIn("snap", output)
+        self.assertNotIn("NVIDIA", output)
+        self.assertNotIn("Docker service", output)
+
+        (self.home / "systemd").mkdir()
+        systemctl = self.bin / "systemctl"
+        systemctl.write_text('#!/bin/sh\n[ "$*" = "is-active --quiet docker.service" ]\n')
+        systemctl.chmod(0o755)
+        self.assertIn("[OK] Docker service", self.doctor("debian"))
+        systemctl.write_text("#!/bin/sh\nexit 3\n")
+        output = self.doctor("debian", status=1)
+        self.assertIn("[FAIL] Docker service", output)
+        self.assertNotIn("install missing tools", output)
+
+    def test_reports_multiple_issues_and_respects_distribution(self):
+        self.settings.write_text("nvidia_enabled: true\npacman_packages_exclude: [kitty]\n")
+        (self.bin / "uv").unlink()
+        (self.bin / "node").unlink()
+        for distro in ("ubuntu", "arch"):
+            with self.subTest(distro=distro):
+                output = self.doctor(distro, status=1)
+                self.assertRegex(output, r"\[FAIL\] Python .*\buv\b")
+                self.assertIn("[FAIL] Node.js", output)
+                self.assertIn("nvcc", output)
+                self.assertEqual("snap" in output, distro == "ubuntu")
+                self.assertEqual("kitty" in output, distro == "ubuntu")
+                self.assertEqual("pacman" in output, distro == "arch")
+
+    def test_doctor_rejects_setup_flags_without_saving_them(self):
+        self.assertIn("vm-setup doctor", self.doctor("ubuntu", "--help"))
+        self.assertIn("takes no arguments", self.doctor("ubuntu", "--nvidia", status=2))
+
+    def test_invalid_settings_are_reported(self):
+        self.settings.write_text("uv_tools: [\n")
+        self.assertIn(str(self.settings), self.doctor("debian", status=1))
 
 
 class DistributionTasks(unittest.TestCase):
@@ -214,14 +256,6 @@ class DistributionTasks(unittest.TestCase):
             "            output.write(json.dumps(dict(name=self._task.name, become=self._task.become, environment=environment, **self._task.args)) + '\\n')\n"
             "        arguments = self._task.args['arguments']\n"
             "        argv = arguments.get('argv', []) if isinstance(arguments, dict) else []\n"
-            "        if argv and argv[0].endswith('/brew'):\n"
-            "            if 'outdated' in argv:\n"
-            "                data = json.loads(os.environ.get('TEST_BREW_OUTDATED', '{}'))\n"
-            "                return dict(changed=False, rc=0, stdout=json.dumps(dict(formulae=data.get('formulae', []), casks=data.get('casks', []))))\n"
-            "            packages = json.loads(os.environ.get('TEST_BREW_INSTALLED', '[]'))\n"
-            "            return dict(changed=False, rc=0, stdout='\\n'.join(packages), stdout_lines=packages)\n"
-            "        if arguments == 'colima status':\n"
-            "            return dict(changed=False, rc=int(os.environ.get('TEST_COLIMA_RC', '0')))\n"
             "        if arguments == 'systemctl is-active --quiet docker.service':\n"
             "            return dict(changed=False, rc=int(os.environ['TEST_DOCKER_STATUS']))\n"
             "        if self._task.args['module'] == 'ansible.builtin.slurp':\n"
@@ -233,6 +267,10 @@ class DistributionTasks(unittest.TestCase):
             "        if self._task.args['module'] == 'ansible.builtin.tempfile':\n"
             "            return dict(changed=False, path=os.path.join(os.path.dirname(os.environ['TEST_LOG']), 'release-stage'))\n"
             "        if self._task.args['module'] == 'ansible.builtin.uri':\n"
+            "            if '/jgraph/drawio-desktop/' in arguments['url']:\n"
+            "                return dict(changed=False, location='https://github.com/jgraph/drawio-desktop/releases/tag/v32.8.8')\n"
+            "            if '/bootandy/dust/' in arguments['url']:\n"
+            "                return dict(changed=False, location='https://github.com/bootandy/dust/releases/tag/v1.2.8')\n"
             "            if '/lazygit/' in arguments['url']:\n"
             "                return dict(changed=False, location='https://github.com/jesseduffield/lazygit/releases/tag/v0.55.1')\n"
             "            if '/lazydocker/' in arguments['url']:\n"
@@ -247,6 +285,8 @@ class DistributionTasks(unittest.TestCase):
             "                return dict(changed=False, location='https://github.com/rhysd/actionlint/releases/tag/v1.7.12')\n"
             "            if '/wagoodman/dive/' in arguments['url']:\n"
             "                return dict(changed=False, location='https://github.com/wagoodman/dive/releases/tag/v0.13.1')\n"
+            "            if '/watchexec/watchexec/' in arguments['url']:\n"
+            "                return dict(changed=False, location='https://github.com/watchexec/watchexec/releases/tag/v2.9.1')\n"
             "            return dict(changed=False, location='https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.4.0')\n"
             "        if self._task.args['module'] == 'ansible.builtin.get_url':\n"
             "            if self._task.name == 'Download font archives' and os.environ['TEST_EMPTY_FONT_RESPONSE'] == '1':\n"
@@ -255,6 +295,12 @@ class DistributionTasks(unittest.TestCase):
             "                    open(marker, 'w').close()\n"
             "                    return dict(changed=False, size=0)\n"
             "            return dict(changed=False, size=1024)\n"
+            "        if argv and argv[0] == 'dpkg-query' and argv[-1] == 'draw.io':\n"
+            "            status = os.environ['TEST_DRAWIO_STATUS']\n"
+            "            return dict(changed=False, rc=0 if status else 1, stdout=status)\n"
+            "        if isinstance(arguments, str) and arguments.endswith('/dust --version'):\n"
+            "            version = os.environ['TEST_DUST_VERSION'] if self._task.name == 'Check installed dust' else '1.2.8'\n"
+            "            return dict(changed=False, rc=0 if version else 127, stdout=f'Dust {version}')\n"
             "        if isinstance(arguments, str) and arguments.endswith('/lazygit --version'):\n"
             "            return dict(changed=False, rc=0 if os.environ['TEST_LAZYGIT_INSTALLED'] == '1' else 1)\n"
             "        if isinstance(arguments, str) and arguments.endswith('/yq --version'):\n"
@@ -265,13 +311,13 @@ class DistributionTasks(unittest.TestCase):
             "        if argv and argv[0].endswith('/starship') and argv[1:] == ['--version']:\n"
             "            version = os.environ['TEST_STARSHIP_VERSION']\n"
             "            return dict(changed=False, rc=0 if version else 127, stdout=f'starship {version}\\nbranch:master')\n"
+            "        if argv and argv[0].endswith('/watchexec') and argv[1:] == ['--version']:\n"
+            "            version = os.environ['TEST_WATCHEXEC_VERSION']\n"
+            "            return dict(changed=False, rc=0 if version else 127, stdout=f'watchexec {version} (2987087c 2026-12-10) +pid1')\n"
             "        if argv and argv[0] in ('actionlint', 'dive') and argv[1:] == ['--version']:\n"
             "            return dict(changed=False, rc=0 if argv[0] in json.loads(os.environ['TEST_RELEASE_INSTALLED']) else 127)\n"
             "        if argv and argv[0].endswith('/pnpm') and 'list' in argv:\n"
             "            return dict(changed=False, rc=0, stdout='[]')\n"
-            "        if self._task.args['module'] == 'ansible.builtin.command' and str(self._task.args['arguments']).startswith('rpm -qa '):\n"
-            "            packages = json.loads(os.environ.get('TEST_INSTALLED_RPMS', '[]'))\n"
-            "            return dict(changed=False, rc=0, stdout='\\n'.join(packages), stdout_lines=packages)\n"
             "        return dict(changed=False, rc=0, stdout='there is nothing to do',\n"
             "                    stderr='All snaps up to date', content='e30=')\n"
         )
@@ -302,21 +348,20 @@ class DistributionTasks(unittest.TestCase):
                 elif key in ("tasks", "block", "rescue", "always"):
                     self.record_mutations(data[key])
 
-    def playbook(self, distro="Fedora", *, tags="dnf,snap,docker,gh,nvidia", success=True,
-                 installed_rpms=(), architecture="x86_64", failure_message=None,
-                 brew_installed=(), brew_outdated=None, colima_rc=0,
-                 docker_status=0, docker_daemon=None,
+    def playbook(self, distro="Ubuntu", *, tags="apt,snap,docker,gh,nvidia", success=True,
+                 architecture="x86_64", failure_message=None,
+                 docker_status=0, docker_daemon=None, drawio_status="", dust_version="",
                  lazygit_installed=True, lazydocker_version="", yq_installed=True, mtr_installed=False,
                  rustup_installed=False, release_installed=("actionlint", "dive"),
-                 starship_version="", rtk_version="", rtk_edition="", empty_font_response=False,
-                 gather_facts=False, distribution_release="noble", **variables):
+                 starship_version="", watchexec_version="", rtk_version="", rtk_edition="", empty_font_response=False,
+                 gather_facts=False, distribution_release="noble", check_mode=False, **variables):
         facts = {
             "distribution": distro,
-            "os_family": {"Fedora": "RedHat", "Archlinux": "Archlinux", "MacOSX": "Darwin"}.get(distro, "Debian"),
-            "distribution_version": "44" if distro == "Fedora" else "24.04",
-            "distribution_major_version": "44" if distro == "Fedora" else "24",
+            "os_family": "Archlinux" if distro == "Archlinux" else "Debian",
+            "distribution_version": "13" if distro == "Debian" else "24.04",
+            "distribution_major_version": "13" if distro == "Debian" else "24",
             "distribution_release": distribution_release, "architecture": architecture,
-            "kernel": "test-kernel", "user_id": "dev", "service_mgr": "launchd" if distro == "MacOSX" else "systemd",
+            "kernel": "test-kernel", "user_id": "dev", "service_mgr": "systemd",
         }
         settings = dict(ansible_facts=facts, home=str(self.base / "home"),
                         machine_vars_file=str(self.base / "missing-vars.yml"),
@@ -331,17 +376,15 @@ class DistributionTasks(unittest.TestCase):
             play.write_text(yaml.safe_dump(data, sort_keys=False))
         result = subprocess.run(
             ["ansible-playbook", "-i", "localhost,", str(self.base / "local.yml"),
-             "--tags", tags, "-e", json.dumps(settings)],
+             "--tags", tags, "-e", json.dumps(settings), *(["--check"] if check_mode else [])],
             env=dict(os.environ, TEST_LOG=str(self.log), ANSIBLE_NOCOLOR="1",
-                     TEST_INSTALLED_RPMS=json.dumps(installed_rpms),
-                     TEST_BREW_INSTALLED=json.dumps(brew_installed),
-                     TEST_BREW_OUTDATED=json.dumps(brew_outdated or {}),
-                     TEST_COLIMA_RC=str(colima_rc), HOMEBREW_PREFIX="",
                      TEST_DOCKER_STATUS=str(docker_status),
                      TEST_DOCKER_DAEMON=base64.b64encode(json.dumps(docker_daemon or {}).encode()).decode(),
+                     TEST_DRAWIO_STATUS=drawio_status, TEST_DUST_VERSION=dust_version,
                      TEST_LAZYGIT_INSTALLED="1" if lazygit_installed else "0",
                      TEST_LAZYDOCKER_VERSION=lazydocker_version,
                      TEST_STARSHIP_VERSION=starship_version,
+                     TEST_WATCHEXEC_VERSION=watchexec_version,
                      RTK_VERSION=rtk_version, RTK_EDITION=rtk_edition,
                      TEST_EMPTY_FONT_RESPONSE="1" if empty_font_response else "0",
                      TEST_YQ_INSTALLED="1" if yq_installed else "0",
@@ -363,28 +406,19 @@ class DistributionTasks(unittest.TestCase):
         calls = self.playbook(tags="all", gather_facts=True, nvidia_enabled=False)
         environment = next(call["environment"] for call in calls
                            if call["name"] == "Create ~/.local/bin")
-        pnpm_directory = "Library/pnpm" if sys.platform == "darwin" else ".local/share/pnpm"
-        pnpm_home = str(self.base / "home" / pnpm_directory)
+        pnpm_home = str(self.base / "home/.local/share/pnpm")
         self.assertEqual(environment["PNPM_HOME"], pnpm_home)
         self.assertTrue(environment["PATH"].startswith(
             f"{self.base}/home/.local/bin:{pnpm_home}/bin:"))
-        self.assertEqual(environment["HOMEBREW_NO_AUTO_UPDATE"], "1")
 
     def test_environment_paths_on_every_distribution(self):
-        systems = [(name, "x86_64") for name in ("Ubuntu", "Debian", "Archlinux", "Fedora")]
-        systems += [("MacOSX", "arm64"), ("MacOSX", "x86_64")]
-        for distro, architecture in systems:
-            with self.subTest(distro=distro, architecture=architecture):
+        for distro in ("Ubuntu", "Debian", "Archlinux"):
+            with self.subTest(distro=distro):
                 self.log.unlink(missing_ok=True)
-                calls = self.playbook(distro, tags="gh", architecture=architecture)
-                pnpm_directory = "Library/pnpm" if distro == "MacOSX" else ".local/share/pnpm"
-                pnpm_home = str(self.base / "home" / pnpm_directory)
+                calls = self.playbook(distro, tags="gh")
+                pnpm_home = str(self.base / "home/.local/share/pnpm")
                 search_path = f"{self.base}/home/.local/bin:{pnpm_home}/bin:"
-                if distro == "MacOSX":
-                    prefix = "/opt/homebrew" if architecture == "arm64" else "/usr/local"
-                    search_path += f"{prefix}/bin:{prefix}/sbin:{prefix}/opt/libpq/bin:"
-                expected = dict(PNPM_HOME=pnpm_home, PATH=search_path + os.environ["PATH"],
-                                HOMEBREW_NO_AUTO_UPDATE="1")
+                expected = dict(PNPM_HOME=pnpm_home, PATH=search_path + os.environ["PATH"])
                 self.assertTrue(calls)
                 for call in calls:
                     self.assertEqual({key: call["environment"].get(key) for key in expected},
@@ -392,77 +426,56 @@ class DistributionTasks(unittest.TestCase):
                     if str(call["arguments"]).startswith("pacman "):
                         self.assertEqual(call["environment"]["LC_ALL"], "C")
 
-    def test_navigation_tools_on_every_distribution(self):
-        systems = [("Ubuntu", "apt", "x86_64"), ("Debian", "apt", "x86_64"),
-                   ("Archlinux", "pacman", "x86_64"), ("Fedora", "dnf", "x86_64"),
-                   ("MacOSX", "brew", "arm64"), ("MacOSX", "brew", "x86_64")]
-        for distro, tag, architecture in systems:
-            with self.subTest(distro=distro, architecture=architecture):
+    def test_shell_tools_on_every_distribution(self):
+        for distro, tag in (("Ubuntu", "apt"), ("Debian", "apt"), ("Archlinux", "pacman")):
+            with self.subTest(distro=distro):
                 self.log.unlink(missing_ok=True)
-                calls = self.playbook(distro, tags=f"{tag},shell", architecture=architecture)
-                if tag == "brew":
-                    fish_prefix = "/opt/homebrew" if architecture == "arm64" else "/usr/local"
-                    packages = [name for call in calls if call["name"] == "Install Homebrew packages"
-                                for name in call["arguments"]["argv"][3:]]
-                else:
-                    fish_prefix = "/usr"
-                    arguments = next(call["arguments"] for call in calls
-                                     if call["name"] == f"Install {tag} packages")
-                    packages = arguments["argv"][4:] if tag == "pacman" else arguments["name"]
-                self.assertTrue({"fish", "kitty", "fzf", "zoxide"}.issubset(packages))
+                calls = self.playbook(distro, tags=f"{tag},shell")
+                arguments = next(call["arguments"] for call in calls
+                                 if call["name"] == f"Install {tag} packages")
+                packages = arguments["argv"][4:] if tag == "pacman" else arguments["name"]
+                self.assertTrue({"fish", "kitty", "fzf", "zoxide", "direnv"}.issubset(packages))
                 names = [call["name"] for call in calls]
                 self.assertIn("Install Fish paths and interactive integrations", names)
                 self.assertIn("Select the Kitty palette and shell", names)
                 kitty_settings = next(call["arguments"]["block"] for call in calls
                                       if call["name"] == "Select the Kitty palette and shell")
-                self.assertIn(f"shell {fish_prefix}/bin/fish --login", kitty_settings.splitlines())
+                self.assertIn("shell /usr/bin/fish --login", kitty_settings.splitlines())
                 self.assertIn("Enable fzf key bindings in bash", names)
                 self.assertIn("Enable zoxide in bash", names)
-                self.assertEqual("Enable fzf key bindings in zsh" in names, distro == "MacOSX")
-                self.assertEqual("Enable zoxide in zsh" in names, distro == "MacOSX")
+                hook = next(call["arguments"] for call in calls if call["name"] == "Enable direnv in interactive bash")
+                self.assertEqual(hook["path"], str(self.base / "home/.bashrc"))
+                self.assertIn("direnv hook bash", hook["block"])
 
     def test_required_cli_packages_on_every_distribution(self):
-        systems = [("Ubuntu", "apt", "sqlite3", "openssh-client", "x86_64"),
-                   ("Debian", "apt", "sqlite3", "openssh-client", "x86_64"),
-                   ("Archlinux", "pacman", "sqlite", "openssh", "x86_64"),
-                   ("Fedora", "dnf", "sqlite", "openssh-clients", "x86_64"),
-                   ("MacOSX", "brew", "sqlite", "openssh", "arm64"),
-                   ("MacOSX", "brew", "sqlite", "openssh", "x86_64")]
+        systems = [("Ubuntu", "apt", "sqlite3", "openssh-client"),
+                   ("Debian", "apt", "sqlite3", "openssh-client"),
+                   ("Archlinux", "pacman", "sqlite", "openssh")]
         network_packages = {
             "apt": {"bind9-dnsutils", "lsof", "iptables", "mtr-tiny", "ufw", "fail2ban", "net-tools"},
             "pacman": {"bind", "lsof", "mtr", "ufw", "fail2ban", "net-tools"},
-            "dnf": {"bind-utils", "lsof", "iptables-nft", "mtr", "ufw", "fail2ban-server", "net-tools"},
-            "brew": {"mtr", "fail2ban"},
         }
         toolchain_packages = {
             "apt": {"golang-go", "rustc", "cargo"},
             "pacman": {"go", "rust"},
-            "dnf": {"golang", "rust", "cargo"},
-            "brew": {"go", "rust"},
         }
-        for distro, tag, sqlite, ssh, architecture in systems:
-            with self.subTest(distro=distro, architecture=architecture):
+        for distro, tag, sqlite, ssh in systems:
+            with self.subTest(distro=distro):
                 self.log.unlink(missing_ok=True)
-                calls = self.playbook(distro, tags=tag, architecture=architecture)
+                calls = self.playbook(distro, tags=tag)
                 packages = []
                 for call in calls:
-                    if call["name"] == "Install Homebrew packages":
-                        packages += call["arguments"]["argv"][3:]
-                    elif call["name"] in (f"Install {tag} packages", "Install prerequisites"):
+                    if call["name"] in (f"Install {tag} packages", "Install prerequisites"):
                         args = call["arguments"]
                         packages += (shlex.split(args) if isinstance(args, str)
                                      else args.get("name", args.get("argv", [])))
-                shellcheck_package = "ShellCheck" if tag == "dnf" else "shellcheck"
                 required = {
                     "tmux", "micro", sqlite, ssh, "wget", "git", "git-delta",
-                    shellcheck_package, "shfmt", "just", "fastfetch",
+                    "curl", "shellcheck", "shfmt", "just", "fastfetch",
                 }
                 self.assertTrue(required.issubset(packages), packages)
-                self.assertTrue({"curl", "/usr/bin/curl"}.intersection(packages), packages)
                 self.assertTrue(network_packages[tag].issubset(packages), packages)
                 self.assertTrue(toolchain_packages[tag].issubset(packages), packages)
-                if tag == "brew":
-                    self.assertFalse({"iptables", "iptables-nft", "ufw", "net-tools"}.intersection(packages), packages)
 
     def test_fastfetch_ppa_only_for_ubuntu_noble_when_selected(self):
         for distro, release, excludes, add_ppa in (
@@ -495,11 +508,13 @@ class DistributionTasks(unittest.TestCase):
                 self.assertIn("ufw", packages)
                 self.assertNotIn(package, packages)
 
-    def test_debian_chromium_respects_apt_exclusions(self):
-        calls = self.playbook("Debian", tags="apt", apt_packages_exclude=["chromium"])
+    def test_debian_packages_respect_apt_exclusions(self):
+        excluded = ["chromium", "btop", "procs"]
+        calls = self.playbook("Debian", tags="apt", apt_packages_exclude=excluded)
         packages = next(call["arguments"]["name"] for call in calls
                         if call["name"] == "Install apt packages")
-        self.assertNotIn("chromium", packages)
+        self.assertTrue(set(excluded).isdisjoint(packages))
+        self.assertNotIn("Set btop preferences", [call["name"] for call in calls])
 
     def test_system_rustup_supplies_rust_on_apt_and_pacman(self):
         systems = [("Ubuntu", "apt", "golang-go", {"rustc", "cargo"}),
@@ -515,9 +530,9 @@ class DistributionTasks(unittest.TestCase):
                 self.assertIn(go_package, packages)
                 self.assertTrue(rust_packages.isdisjoint(packages), packages)
 
-    def test_default_uv_tools_on_linux_and_macos(self):
+    def test_default_uv_tools_on_every_distribution(self):
         excluded_packages = {"fastapi", "polars", "polars-cli", "typer", "uvicorn"}
-        for distro in ("Ubuntu", "MacOSX"):
+        for distro in ("Ubuntu", "Debian", "Archlinux"):
             with self.subTest(distro=distro):
                 self.log.unlink(missing_ok=True)
                 calls = self.playbook(distro, tags="uv")
@@ -529,42 +544,114 @@ class DistributionTasks(unittest.TestCase):
                 packages = {shlex.split(command)[3].partition("[")[0] for command in installs}
                 self.assertEqual(packages & excluded_packages, set())
 
-    def test_fedora_routing_and_native_packages(self):
-        calls = self.playbook(dnf_packages_exclude=["texlive-scheme-full", "bat", "kitty"])
-        self.assertFalse(any(call["module"].endswith((".apt", ".deb822_repository")) for call in calls))
-        self.assertFalse(any("pacman" in str(call["arguments"]) for call in calls))
-        packages = next(call["arguments"]["name"] for call in calls if call["name"] == "Install dnf packages")
-        self.assertNotIn("texlive-scheme-full", packages)
-        self.assertNotIn("bat", packages)
-        self.assertNotIn("kitty", packages)
-        self.assertNotIn("Select the Kitty palette and shell", [call["name"] for call in calls])
-        self.assertTrue({"ffmpeg-free", "postgresql", "du-dust", "chromium"}.issubset(packages))
-        self.assertTrue(any(call["arguments"].get("name") == "gh" for call in calls if isinstance(call["arguments"], dict)))
-        snaps = [call["arguments"] for call in calls if call["name"] == "Install snaps"]
-        self.assertEqual(snaps, ["snap install drawio"])
-        self.assertTrue(any(call["arguments"].get("dest") == "/snap" for call in calls if isinstance(call["arguments"], dict)))
-        upgrades = [call for call in calls if call["name"] == "Upgrade installed dnf packages"]
-        self.assertEqual(len(upgrades), 1)
-        self.assertEqual(upgrades[0]["arguments"]["state"], "latest")
+    def test_package_and_snap_routing(self):
+        for distro in ("Ubuntu", "Debian", "Archlinux"):
+            with self.subTest(distro=distro):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook(distro, tags="apt,pacman,snap,drawio,dust,docker,gh,nvidia",
+                                      xdg_config_home=str(self.base / "config"))
+                names = [call["name"] for call in calls]
+                self.assertIn("Install Docker Engine", names)
+                self.assertIn("Install GitHub CLI", names)
+                self.assertIn("Install NVIDIA driver", names)
+                self.assertEqual("Install apt packages" in names, distro != "Archlinux")
+                self.assertEqual("Install pacman packages" in names, distro == "Archlinux")
+                snaps = [call["arguments"] for call in calls if call["name"] == "Install snaps"]
+                expected = ["drawio", "btop", "procs", "dust", "chromium"] if distro == "Ubuntu" else []
+                self.assertEqual(snaps, [f"snap install {package}" for package in expected])
+                for task in ("Install snapd", "Wait for snapd to finish seeding", "Refresh snaps",
+                             "Find the btop snap configuration directory"):
+                    self.assertEqual(task in names, distro == "Ubuntu", task)
+                for task in ("Install the drawio Debian package", "Install or update dust"):
+                    self.assertEqual(task in names, distro == "Debian", task)
+                if distro != "Archlinux":
+                    packages = next(call["arguments"]["name"] for call in calls
+                                    if call["name"] == "Install apt packages")
+                    debian = {"btop", "procs", "chromium"}
+                    self.assertEqual(debian.intersection(packages), debian if distro == "Debian" else set())
+                    self.assertTrue({"snapd", "dust", "du-dust", "drawio"}.isdisjoint(packages))
+                if distro == "Debian":
+                    settings = [call["arguments"] for call in calls if call["name"] == "Set btop preferences"]
+                    self.assertEqual({setting["path"] for setting in settings},
+                                     {str(self.base / "config/btop/btop.conf")})
+                    self.assertIn('color_theme = "dracula"', [setting["line"] for setting in settings])
 
-    def test_fedora_upgrade_and_nvidia_disabled(self):
+    def test_debian_drawio_and_dust_sources(self):
+        for arch, deb_arch in (("x86_64", "amd64"), ("aarch64", "arm64")):
+            with self.subTest(arch=arch):
+                self.log.unlink(missing_ok=True)
+                calls = {call["name"]: call for call in self.playbook(
+                    "Debian", tags="drawio,dust", architecture=arch, upgrade=False)}
+                query = calls["Check installed drawio"]["arguments"]["argv"]
+                self.assertEqual(query, ["dpkg-query", "-W", "-f=${db:Status-Status} ${Version}", "draw.io"])
+                base_url = "https://github.com/jgraph/drawio-desktop/releases/download/v32.8.8"
+                package = f"drawio-{deb_arch}-32.8.8.deb"
+                download = calls["Download and verify the drawio archive"]["arguments"]
+                self.assertEqual(download["url"], f"{base_url}/{package}?vm_setup=release-stage")
+                self.assertEqual(download["checksum"], f"sha256:{base_url}/Files-SHA256-Hashes.txt?vm_setup=release-stage")
+                install = calls["Install the drawio Debian package"]
+                self.assertEqual(install["module"], "ansible.builtin.apt")
+                self.assertEqual(install["arguments"]["deb"], str(self.base / "release-stage" / package))
+                self.assertTrue(install["become"])
+                self.assertNotIn("Extract the drawio binary", calls)
+                self.assertNotIn("Install the drawio binary", calls)
+
+                local_bin = self.base / "home/.local/bin"
+                self.assertEqual(calls["Check installed dust"]["arguments"], f"{local_bin}/dust --version")
+                dust = calls["Install or update dust"]
+                self.assertFalse(dust["become"])
+                self.assertEqual(dust["environment"]["DUST_INSTALL"], str(local_bin))
+                self.assertIn("https://raw.githubusercontent.com/bootandy/dust/refs/heads/master/install.sh | bash",
+                              dust["arguments"]["cmd"])
+
+    def test_debian_drawio_and_dust_upgrade_policy(self):
+        for upgrade, status, dust, install_drawio, install_dust in (
+            (False, "installed 32.8.7", "1.2.4", False, False),
+            (False, "config-files 32.8.7", "1.2.4", True, False),
+            (True, "installed 32.8.7", "1.2.8", True, False),
+            (True, "installed 32.8.8", "1.2.4", False, True),
+            (True, "installed 32.9.0", "1.3.0", False, False),
+        ):
+            with self.subTest(upgrade=upgrade, status=status):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook("Debian", tags="drawio,dust", upgrade=upgrade,
+                                      drawio_status=status, dust_version=dust)
+                names = [call["name"] for call in calls]
+                self.assertEqual("Look up the latest drawio release" in names, upgrade or install_drawio)
+                self.assertEqual("Download and verify the drawio archive" in names, install_drawio)
+                self.assertEqual("Install the drawio Debian package" in names, install_drawio)
+                self.assertEqual("Look up the latest dust release" in names, upgrade)
+                self.assertEqual("Install or update dust" in names, install_dust)
+
+    def test_debian_check_mode_skips_release_downloads_and_installer(self):
+        calls = self.playbook("Debian", tags="drawio,dust", check_mode=True)
+        self.assertFalse(any(call["module"].endswith((".uri", ".get_url", ".shell")) for call in calls))
+        self.assertNotIn("Install the drawio Debian package", [call["name"] for call in calls])
+
+    def test_drawio_rejects_unsupported_architecture_before_download(self):
+        calls = self.playbook("Debian", tags="drawio", architecture="ppc64le", success=False,
+                              failure_message="No drawio release for Debian on ppc64le.")
+        self.assertFalse(any(call["module"].endswith((".uri", ".get_url")) for call in calls))
+
+    def test_upgrade_and_nvidia_disabled(self):
         calls = self.playbook(upgrade=False, nvidia_enabled=False)
-        self.assertNotIn("Upgrade installed dnf packages", [call["name"] for call in calls])
+        self.assertNotIn("Upgrade installed apt packages", [call["name"] for call in calls])
         self.assertNotIn("Refresh snaps", [call["name"] for call in calls])
         self.assertFalse(any("nvidia" in str(call).lower() for call in calls))
 
-    def test_fedora_nvidia_and_wsl(self):
+    def test_ubuntu_nvidia_and_wsl(self):
         for wsl in (False, True):
             with self.subTest(wsl=wsl):
                 self.log.unlink(missing_ok=True)
-                calls = self.playbook(is_wsl=wsl)
+                calls = self.playbook(tags="nvidia", is_wsl=wsl)
                 names = [call["name"] for call in calls]
                 self.assertEqual("Install NVIDIA driver" in names, not wsl)
                 self.assertEqual("Install kernel headers for the NVIDIA kernel module" in names, not wsl)
                 self.assertIn("Install CUDA toolkit", names)
-                self.assertIn("Install NVIDIA Container Toolkit and nvtop", names)
-                urls = [call["arguments"]["url"] for call in calls if call["module"].endswith(".get_url")]
-                self.assertIn("https://developer.download.nvidia.com/compute/cuda/repos/fedora44/x86_64/cuda-fedora44.repo", urls)
+                self.assertIn("Install NVIDIA Container Toolkit", names)
+                self.assertIn("Install nvtop", names)
+                repo = next(call["arguments"]["deb"] for call in calls if call["name"] == "Add NVIDIA CUDA apt repository")
+                self.assertIn("/wsl-ubuntu/" if wsl else "/ubuntu2404/", repo)
 
     def test_nvidia_runtime_restarts_only_running_docker(self):
         for status in (0, 1, 3, 4):
@@ -584,89 +671,8 @@ class DistributionTasks(unittest.TestCase):
         self.assertNotIn("Register the NVIDIA runtime with Docker", names)
         self.assertNotIn("Check whether Docker is running", names)
 
-    def test_dnf_tag_is_isolated(self):
-        calls = self.playbook(tags="dnf")
-        self.assertIn("Install dnf packages", [call["name"] for call in calls])
-        self.assertFalse(any(call["module"].endswith(".get_url") for call in calls))
-
-    def test_fedora_cuda_rejects_unsupported_architecture(self):
-        calls = self.playbook(tags="nvidia", architecture="aarch64", success=False,
-                              failure_message="Fedora NVIDIA/CUDA setup currently requires x86_64.")
-        self.assertFalse(any(call["module"].endswith(".get_url") for call in calls))
-
-    def test_docker_cleanup_does_not_remove_virtual_providers(self):
-        calls = self.playbook(tags="docker", installed_rpms=["container-selinux", "podman-docker"])
-        removals = [call["arguments"]["name"] for call in calls
-                    if call["name"] == "Remove distro packages that conflict with Docker Engine"]
-        self.assertEqual(removals, [["podman-docker"]])
-
-    def test_existing_distributions_do_not_run_fedora_tasks(self):
-        for distro in ("Ubuntu", "Debian", "Archlinux"):
-            with self.subTest(distro=distro):
-                self.log.unlink(missing_ok=True)
-                calls = self.playbook(distro, tags="apt,pacman,snap,docker,gh,nvidia")
-                self.assertFalse(any(call["module"].endswith(".dnf") for call in calls))
-                self.assertFalse(any("Fedora" in call["name"] for call in calls))
-
-    def test_macos_full_routing_on_both_architectures(self):
-        for architecture, prefix in (("arm64", "/opt/homebrew"), ("x86_64", "/usr/local")):
-            with self.subTest(architecture=architecture):
-                self.log.unlink(missing_ok=True)
-                calls = self.playbook("MacOSX", tags="all", architecture=architecture,
-                                      brew_packages_exclude=["texlive"], brew_casks_exclude=["drawio"])
-                self.assertFalse(any(call["become"] for call in calls))
-                self.assertFalse(any(call["module"].endswith((".apt", ".dnf", ".user", ".systemd_service")) for call in calls))
-                self.assertFalse(any("nvidia" in str(call).lower() for call in calls))
-                brew_installs = [call["arguments"]["argv"] for call in calls
-                                 if call["name"] == "Install Homebrew packages"]
-                self.assertTrue(all(argv[0] == prefix + "/bin/brew" for argv in brew_installs))
-                formulae = [name for argv in brew_installs if "--formula" in argv for name in argv[3:]]
-                casks = [name for argv in brew_installs if "--cask" in argv for name in argv[3:]]
-                self.assertNotIn("texlive", formulae)
-                self.assertNotIn("drawio", casks)
-                self.assertTrue({"fish", "libpq", "fd", "gh", "rclone", "lazydocker", "lazygit", "colima", "docker-compose"}.issubset(formulae))
-                self.assertEqual(set(casks), {"kitty", "inkscape", "ungoogled-chromium"})
-                names = [call["name"] for call in calls]
-                self.assertIn("Enable starship in zsh", names)
-                self.assertIn("Enable fzf key bindings in zsh", names)
-                self.assertNotIn("Rebuild the font cache", names)
-                font_paths = [call["arguments"]["path"] for call in calls if call["name"] == "Create font directories"]
-                self.assertTrue(all("/Library/Fonts/NerdFonts/" in path for path in font_paths))
-                self.assertTrue(any("Library/pnpm/bin/pnpm" in str(call) for call in calls))
-
-    def test_macos_upgrades_only_selected_outdated_packages(self):
-        calls = self.playbook("MacOSX", tags="brew", brew_packages=["jq", "fd"],
-                              brew_casks=["drawio"], brew_installed=["jq", "drawio"],
-                              brew_outdated={"formulae": [{"name": "jq"}, {"name": "unmanaged"}],
-                                             "casks": [{"name": "drawio"}]})
-        installs = [call["arguments"]["argv"][3:] for call in calls if call["name"] == "Install Homebrew packages"]
-        self.assertIn(["fd"], installs)
-        upgrades = [call["arguments"]["argv"][3:] for call in calls if call["name"] == "Upgrade outdated Homebrew packages"]
-        self.assertEqual(upgrades, [["jq"], ["drawio"]])
-
-    def test_macos_no_upgrades_and_existing_packages(self):
-        calls = self.playbook("MacOSX", tags="brew", upgrade=False,
-                              brew_packages=["jq"], brew_casks=[],
-                              brew_installed=["ca-certificates", "curl", "git", "gnu-tar", "xz", "jq"])
-        names = [call["name"] for call in calls]
-        self.assertNotIn("Update Homebrew metadata", names)
-        self.assertNotIn("List outdated Homebrew packages", names)
-        self.assertNotIn("Install Homebrew packages", names)
-
-    def test_macos_component_tags_and_colima_start(self):
-        components = [(name, name) for name in ("gh", "rclone", "lazydocker", "lazygit", "yq", "actionlint", "dive")]
-        for tag, package in [*components, ("docker", "colima")]:
-            with self.subTest(tag=tag):
-                self.log.unlink(missing_ok=True)
-                calls = self.playbook("MacOSX", tags=tag, colima_rc=1)
-                installs = [name for call in calls if call["name"] == "Install Homebrew packages"
-                            for name in call["arguments"]["argv"][3:]]
-                self.assertIn(package, installs)
-                self.assertNotIn("ffmpeg", installs)
-                self.assertEqual(any(call["name"] == "Start Colima" for call in calls), tag == "docker")
-
     def test_lazygit_linux_releases_on_every_distribution(self):
-        for distro in ("Ubuntu", "Debian", "Archlinux", "Fedora"):
+        for distro in ("Ubuntu", "Debian", "Archlinux"):
             for architecture, release_arch in (("x86_64", "x86_64"), ("aarch64", "arm64")):
                 with self.subTest(distro=distro, architecture=architecture):
                     self.log.unlink(missing_ok=True)
@@ -690,7 +696,7 @@ class DistributionTasks(unittest.TestCase):
 
     def test_lazydocker_uses_published_checksums_and_archives(self):
         systems = [("Ubuntu", "x86_64", "x86_64"), ("Debian", "aarch64", "arm64"),
-                   ("Archlinux", "x86_64", "x86_64"), ("Fedora", "arm64", "arm64"),
+                   ("Archlinux", "x86_64", "x86_64"), ("Ubuntu", "arm64", "arm64"),
                    ("Ubuntu", "i686", "x86"), ("Debian", "armv6l", "armv6"),
                    ("Debian", "armv7l", "armv7")]
         base_url = "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2"
@@ -722,9 +728,7 @@ class DistributionTasks(unittest.TestCase):
             ("Ubuntu", "x86_64", "x86_64-unknown-linux-musl"),
             ("Debian", "aarch64", "aarch64-unknown-linux-musl"),
             ("Archlinux", "x86_64", "x86_64-unknown-linux-musl"),
-            ("Fedora", "aarch64", "aarch64-unknown-linux-musl"),
-            ("MacOSX", "arm64", "aarch64-apple-darwin"),
-            ("MacOSX", "x86_64", "x86_64-apple-darwin"),
+            ("Ubuntu", "arm64", "aarch64-unknown-linux-musl"),
         ]
         for distro, architecture, target in systems:
             with self.subTest(distro=distro, architecture=architecture):
@@ -739,7 +743,7 @@ class DistributionTasks(unittest.TestCase):
                     self.assertEqual(download["checksum"], f"sha256:{base_url}/{checksum_file}?vm_setup=release-stage")
                     self.assertEqual(download["headers"], {"Cache-Control": "no-cache"})
                     install = calls[f"Install the {tool} binary"]
-                    system_install = distro != "MacOSX" and tool == "starship"
+                    system_install = tool == "starship"
                     destination = "/usr/local/bin/starship" if system_install else str(self.base / "home/.local/bin" / tool)
                     self.assertEqual(install["arguments"]["dest"], destination)
                     self.assertEqual(install["become"], system_install)
@@ -781,7 +785,7 @@ class DistributionTasks(unittest.TestCase):
         self.assertEqual(extract["dest"], str(fonts / "FiraCode"))
 
     def test_yq_linux_releases_on_every_distribution(self):
-        for distro in ("Ubuntu", "Debian", "Archlinux", "Fedora"):
+        for distro in ("Ubuntu", "Debian", "Archlinux"):
             for architecture, release_arch in (("x86_64", "amd64"), ("aarch64", "arm64")):
                 with self.subTest(distro=distro, architecture=architecture):
                     self.log.unlink(missing_ok=True)
@@ -811,7 +815,7 @@ class DistributionTasks(unittest.TestCase):
 
     def test_actionlint_and_dive_linux_release_assets(self):
         systems = [("Ubuntu", "x86_64", "amd64"), ("Debian", "aarch64", "arm64"),
-                   ("Archlinux", "x86_64", "amd64"), ("Fedora", "aarch64", "arm64")]
+                   ("Archlinux", "x86_64", "amd64")]
         tools = [("actionlint", "rhysd/actionlint", "1.7.12"), ("dive", "wagoodman/dive", "0.13.1")]
         for distro, architecture, release_arch in systems:
             with self.subTest(distro=distro, architecture=architecture):
@@ -835,9 +839,41 @@ class DistributionTasks(unittest.TestCase):
         self.assertEqual(lookups, ["https://github.com/wagoodman/dive/releases/latest"])
         self.assertIn("Install the dive binary", [call["name"] for call in calls])
 
+    def test_watchexec_linux_release_assets(self):
+        systems = [("Ubuntu", "x86_64", "x86_64"), ("Debian", "aarch64", "aarch64"),
+                   ("Archlinux", "x86_64", "x86_64"), ("Ubuntu", "arm64", "aarch64")]
+        base_url = "https://github.com/watchexec/watchexec/releases/download/v2.9.1"
+        binary = str(self.base / "home/.local/bin/watchexec")
+        for distro, architecture, target in systems:
+            with self.subTest(distro=distro, architecture=architecture):
+                self.log.unlink(missing_ok=True)
+                calls = {call["name"]: call for call in self.playbook(
+                    distro, tags="watchexec", architecture=architecture, upgrade=False)}
+                self.assertEqual(calls["Check installed watchexec"]["arguments"]["argv"], [binary, "--version"])
+                directory = f"watchexec-2.9.1-{target}-unknown-linux-musl"
+                archive = f"{base_url}/{directory}.tar.xz"
+                download = calls["Download and verify the watchexec archive"]["arguments"]
+                self.assertEqual(download["url"], f"{archive}?vm_setup=release-stage")
+                self.assertEqual(download["checksum"], f"sha256:{archive}.sha256?vm_setup=release-stage")
+                extract = calls["Extract the watchexec binary"]["arguments"]
+                self.assertEqual(extract["include"], [f"{directory}/watchexec"])
+                install = calls["Install the watchexec binary"]
+                self.assertEqual(install["arguments"]["src"], str(self.base / "release-stage" / directory / "watchexec"))
+                self.assertEqual(install["arguments"]["dest"], binary)
+                self.assertFalse(install["become"])
+
+    def test_watchexec_upgrade_policy(self):
+        for upgrade, version, download in ((True, "2.9.1", False), (True, "2.8.0", True), (False, "2.8.0", False)):
+            with self.subTest(upgrade=upgrade, version=version):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook(tags="watchexec", watchexec_version=version, upgrade=upgrade)
+                names = [call["name"] for call in calls]
+                self.assertEqual("Look up the latest watchexec release" in names, upgrade)
+                self.assertEqual("Download and verify the watchexec archive" in names, download)
+
     def test_unsupported_distribution_fails_before_installing(self):
         self.assertEqual(self.playbook("Rocky", success=False,
-                                      failure_message="Only Ubuntu, Debian, Arch Linux, Fedora and macOS are supported"), [])
+                                      failure_message="Only Ubuntu, Debian and Arch Linux are supported"), [])
 
 
 class LocalTaskFiles(unittest.TestCase):
@@ -852,7 +888,7 @@ class LocalTaskFiles(unittest.TestCase):
             "hosts": "localhost",
             "connection": "local",
             "gather_facts": False,
-            "vars": dict(home=str(self.base), ansible_facts={"os_family": "Darwin"}, **variables),
+            "vars": dict(home=str(self.base), **variables),
             "tasks": [{"ansible.builtin.import_tasks": str(ROOT / "tasks" / task_file)}],
         }]))
         result = subprocess.run(
@@ -868,13 +904,13 @@ class LocalTaskFiles(unittest.TestCase):
         for directory in ("files", "templates"):
             (self.base / directory).symlink_to(ROOT / directory, target_is_directory=True)
         xdg = self.base / "config home"
-        kitty = self.base / "Library/Preferences/kitty"
+        kitty = self.base / ".config/kitty"
         kitty.mkdir(mode=0o700, parents=True)
         config = kitty / "kitty.conf"
         original = "scrollback_lines 13579\nshell /bin/bash\n"
         config.write_text(original)
         config.chmod(0o600)
-        options = dict(xdg_config_home=str(xdg), homebrew_prefix="/opt/homebrew",
+        options = dict(xdg_config_home=str(xdg), ansible_facts={"distribution": "Debian"},
                        pnpm_home=str(self.base / "pnpm"), local_bin=str(self.base / ".local/bin"),
                        environment={"KITTY_CONFIG_DIRECTORY": ""})
 
@@ -884,10 +920,16 @@ class LocalTaskFiles(unittest.TestCase):
         self.assertNotIn("/bin/fish", config.read_text())
 
         self.playbook("terminal.yml", terminal_packages=["fish", "kitty"], **options)
-        self.assertTrue((xdg / "fish/conf.d/vm-setup.fish").is_file())
-        self.assertIn("shell /opt/homebrew/bin/fish --login", config.read_text())
+        fish_config = xdg / "fish/conf.d/vm-setup.fish"
+        self.assertNotIn("/snap/bin", fish_config.read_text())
+        self.assertIn("/usr/local/cuda/bin /opt/cuda/bin", fish_config.read_text())
+        self.assertIn("shell /usr/bin/fish --login", config.read_text())
         rerun = self.playbook("terminal.yml", terminal_packages=["fish", "kitty"], **options)
         self.assertRegex(rerun, r"changed=0\s")
+
+        options["ansible_facts"] = {"distribution": "Ubuntu"}
+        self.playbook("terminal.yml", terminal_packages=["fish"], **options)
+        self.assertIn("/snap/bin", fish_config.read_text())
 
         self.playbook("terminal.yml", terminal_packages=["kitty"], **options)
         self.assertIn(original, config.read_text())
@@ -903,18 +945,14 @@ class LocalTaskFiles(unittest.TestCase):
 
     def test_nerd_fonts_on_a_clean_home_in_check_mode(self):
         self.playbook("nerd_fonts.yml", "--check", nerd_fonts=["JetBrainsMono"], upgrade=False)
-        self.assertFalse((self.base / "Library").exists())
+        self.assertFalse((self.base / ".local/share/fonts").exists())
 
-    def test_shell_keeps_private_startup_files(self):
-        startup_files = [self.base / name for name in (".bashrc", ".bash_profile", ".zprofile", ".zshrc")]
-        for path in startup_files:
-            path.touch(mode=0o600)
-        self.playbook("shell.yml", homebrew_prefix=str(self.base / "homebrew"),
-                      pnpm_home=str(self.base / "pnpm"))
-        for path in startup_files:
-            with self.subTest(path=path.name):
-                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-                self.assertIn("managed by vm-setup", path.read_text())
+    def test_shell_keeps_private_bashrc(self):
+        bashrc = self.base / ".bashrc"
+        bashrc.touch(mode=0o600)
+        self.playbook("shell.yml", environment={"HOME": str(self.base)})
+        self.assertEqual(bashrc.stat().st_mode & 0o777, 0o600)
+        self.assertIn("managed by vm-setup", bashrc.read_text())
 
 
 if __name__ == "__main__":
