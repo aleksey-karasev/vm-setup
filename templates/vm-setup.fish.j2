@@ -1,10 +1,5 @@
 # Managed by vm-setup
-{% if ansible_facts['os_family'] == 'Darwin' %}
-set -l brew_prefix {{ homebrew_prefix | quote }}
-fish_add_path --path "$brew_prefix/bin" "$brew_prefix/sbin" "$brew_prefix/opt/libpq/bin"
-{% else %}
 fish_add_path --path --append /snap/bin /usr/local/cuda/bin /opt/cuda/bin
-{% endif %}
 set -q PNPM_HOME; or set -gx PNPM_HOME {{ pnpm_home | quote }}
 fish_add_path --path {{ local_bin | quote }} "$PNPM_HOME/bin"
 

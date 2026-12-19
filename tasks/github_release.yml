@@ -1,14 +1,5 @@
 ---
-- name: "Install {{ release_tool }} with Homebrew"
-  ansible.builtin.import_tasks: homebrew.yml
-  vars:
-    homebrew_names: ["{{ release_tool }}"]
-  when:
-    - ansible_facts['os_family'] == 'Darwin'
-    - release_use_homebrew | default(true) | bool
-
 - name: "Install {{ release_tool }} from GitHub releases"
-  when: ansible_facts['os_family'] != 'Darwin' or not (release_use_homebrew | default(true) | bool)
   vars:
     release_architecture: "{{ ansible_facts['architecture'] }}"
     release_platform: >-

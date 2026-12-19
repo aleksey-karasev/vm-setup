@@ -8,8 +8,7 @@
     home: "{{ lookup('ansible.builtin.env', 'HOME') }}"
     username: "{{ ansible_facts['user_id'] }}"
     local_bin: "{{ home }}/.local/bin"
-    pnpm_home: "{{ home }}/{{ 'Library/pnpm' if ansible_facts['os_family'] == 'Darwin' else '.local/share/pnpm' }}"
-    homebrew_prefix: "{{ lookup('ansible.builtin.env', 'HOMEBREW_PREFIX') or ('/opt/homebrew' if ansible_facts['architecture'] == 'arm64' else '/usr/local') }}"
+    pnpm_home: "{{ home }}/.local/share/pnpm"
     xdg_config_home: "{{ lookup('ansible.builtin.env', 'XDG_CONFIG_HOME') or (home ~ '/.config') }}"
     btop_config_dir: "{{ xdg_config_home }}/btop"
     machine_vars_file: "{{ home }}/.config/vm-setup/vars.yml"
@@ -18,12 +17,10 @@
     ansible_become_exe: "{{ 'sudo.ws' if '/usr/bin/sudo.ws' is exists else 'sudo' }}"
 
   tasks:
-    # Fact-dependent paths belong here, after Gathering Facts has completed.
     - name: Configure the development environment
       environment:
         PNPM_HOME: "{{ pnpm_home }}"
-        PATH: "{{ local_bin }}:{{ pnpm_home }}/bin:{{ (homebrew_prefix ~ '/bin:' ~ homebrew_prefix ~ '/sbin:' ~ homebrew_prefix ~ '/opt/libpq/bin:') if ansible_facts['os_family'] == 'Darwin' else '' }}{{ lookup('ansible.builtin.env', 'PATH') }}"
-        HOMEBREW_NO_AUTO_UPDATE: "1"
+        PATH: "{{ local_bin }}:{{ pnpm_home }}/bin:{{ lookup('ansible.builtin.env', 'PATH') }}"
       block:
         - name: Load per-machine overrides
           ansible.builtin.include_vars:
@@ -33,24 +30,9 @@
 
         - name: Check the distribution
           ansible.builtin.assert:
-            that: ansible_facts['distribution'] in ['Ubuntu', 'Debian', 'Archlinux', 'Fedora', 'MacOSX']
-            fail_msg: "Only Ubuntu, Debian, Arch Linux, Fedora and macOS are supported, not {{ ansible_facts['distribution'] }}."
+            that: ansible_facts['distribution'] in ['Ubuntu', 'Debian', 'Archlinux']
+            fail_msg: "Only Ubuntu, Debian and Arch Linux are supported. Detected {{ ansible_facts['distribution'] }}."
             quiet: true
-          tags: [always]
-
-        - name: Update Homebrew metadata
-          ansible.builtin.command: "{{ homebrew_prefix }}/bin/brew update"
-          changed_when: false
-          when:
-            - ansible_facts['os_family'] == 'Darwin'
-            - upgrade | bool
-          tags: [always]
-
-        - name: Install macOS prerequisites
-          ansible.builtin.import_tasks: tasks/homebrew.yml
-          vars:
-            homebrew_names: [ca-certificates, curl, git, gnu-tar, xz]
-          when: ansible_facts['os_family'] == 'Darwin'
           tags: [always]
 
         - name: Install prerequisites
@@ -93,24 +75,6 @@
           when: ansible_facts['os_family'] == 'Archlinux'
           tags: [always]
 
-        - name: Install prerequisites
-          ansible.builtin.dnf:
-            name:
-              - ca-certificates
-              - /usr/bin/curl
-              - fontconfig
-              - git
-              - libatomic
-              - python3-libdnf5
-              - tar
-              - unzip
-              - xz
-            state: present
-            use_backend: dnf5
-          become: true
-          when: ansible_facts['distribution'] == 'Fedora'
-          tags: [always]
-
         - name: Create ~/.local/bin
           ansible.builtin.file:
             path: "{{ local_bin }}"
@@ -143,7 +107,6 @@
             get_checksum: false
             get_mime: false
           register: mtr_binary
-          when: ansible_facts['os_family'] in ['Debian', 'Archlinux']
           tags: [apt, pacman]
 
         - name: Check for a system Rustup installation
@@ -152,7 +115,6 @@
             get_checksum: false
             get_mime: false
           register: rustup_binary
-          when: ansible_facts['os_family'] in ['Debian', 'Archlinux']
           tags: [apt, pacman]
 
         - name: Apt packages
@@ -162,56 +124,13 @@
 
         - name: Snap packages
           ansible.builtin.import_tasks: tasks/snap.yml
-          when: ansible_facts['os_family'] == 'Debian' or ansible_facts['distribution'] == 'Fedora'
+          when: ansible_facts['os_family'] == 'Debian'
           tags: [snap]
 
         - name: Pacman packages
           ansible.builtin.import_tasks: tasks/pacman.yml
           when: ansible_facts['os_family'] == 'Archlinux'
           tags: [pacman]
-
-        - name: Dnf packages
-          ansible.builtin.import_tasks: tasks/dnf.yml
-          when: ansible_facts['distribution'] == 'Fedora'
-          tags: [dnf]
-
-        - name: Homebrew formulae
-          vars:
-            homebrew_names: "{{ brew_packages | difference(brew_packages_exclude) }}"
-          when: ansible_facts['os_family'] == 'Darwin'
-          tags: [brew]
-          block:
-            - name: Install Homebrew formulae
-              ansible.builtin.import_tasks: tasks/homebrew.yml
-
-            - name: Configure Homebrew btop
-              ansible.builtin.import_tasks: tasks/btop.yml
-              when: "'btop' in homebrew_names"
-
-        - name: Homebrew casks
-          ansible.builtin.import_tasks: tasks/homebrew.yml
-          vars:
-            homebrew_names: "{{ brew_casks | difference(brew_casks_exclude) }}"
-            homebrew_kind: cask
-          when: ansible_facts['os_family'] == 'Darwin'
-          tags: [brew]
-
-        - name: Configure Homebrew Fish and Kitty
-          ansible.builtin.import_tasks: tasks/terminal.yml
-          vars:
-            terminal_packages: "{{ (brew_packages | difference(brew_packages_exclude)) + (brew_casks | difference(brew_casks_exclude)) }}"
-          when: ansible_facts['os_family'] == 'Darwin'
-          tags: [brew]
-
-        - name: Expose Chromium on macOS
-          ansible.builtin.file:
-            src: /Applications/Chromium.app/Contents/MacOS/Chromium
-            dest: "{{ local_bin }}/chromium"
-            state: link
-          when:
-            - ansible_facts['os_family'] == 'Darwin'
-            - "'/Applications/Chromium.app/Contents/MacOS/Chromium' is exists"
-          tags: [brew]
 
         - name: Shell history, fzf, zoxide, direnv and Git LFS
           ansible.builtin.import_tasks: tasks/shell.yml
@@ -238,7 +157,6 @@
           vars:
             release_tool: rtk
             release_repository: rtk-ai/rtk
-            release_use_homebrew: false
             release_executable: "{{ local_bin }}/rtk"
             release_pinned_tag: "{{ lookup('ansible.builtin.env', 'RTK_VERSION') }}"
             release_checksum_file: checksums.txt
@@ -246,7 +164,7 @@
             release_archive_name: "{{ rtk_asset_prefix }}-{{ release_platform }}.tar.gz"
             rtk_architecture: "{{ {'amd64': 'x86_64', 'arm64': 'aarch64'}.get(release_architecture, release_architecture) }}"
             release_asset_platform: >-
-              {{ rtk_architecture ~ ('-apple-darwin' if ansible_facts['os_family'] == 'Darwin' else '-unknown-linux-musl')
+              {{ rtk_architecture ~ '-unknown-linux-musl'
                  if rtk_architecture in ('x86_64', 'aarch64') else '' }}
           tags: [rtk]
 
@@ -258,7 +176,6 @@
             tool_install: curl -fsSL https://rclone.org/install.sh | bash
             tool_become: true
             tool_ok_rc: [0, 3]
-          when: ansible_facts['os_family'] != 'Darwin'
           tags: [rclone]
 
         - name: DuckDB
@@ -320,13 +237,6 @@
             release_archive_member: "{{ watchexec_dir }}/watchexec"
           tags: [watchexec]
 
-        - name: Rclone on macOS
-          ansible.builtin.import_tasks: tasks/homebrew.yml
-          vars:
-            homebrew_names: [rclone]
-          when: ansible_facts['os_family'] == 'Darwin'
-          tags: [rclone]
-
         - name: Starship prompt
           ansible.builtin.import_tasks: tasks/starship.yml
           tags: [starship]
@@ -337,9 +247,7 @@
 
         - name: NVIDIA driver, CUDA and container toolkit
           ansible.builtin.import_tasks: tasks/nvidia.yml
-          when:
-            - nvidia_enabled | bool
-            - ansible_facts['os_family'] != 'Darwin'
+          when: nvidia_enabled | bool
           tags: [nvidia]
 
         - name: Upgrade installed apt packages
@@ -351,15 +259,3 @@
             - ansible_facts['os_family'] == 'Debian'
             - upgrade | bool
           tags: [apt]
-
-        - name: Upgrade installed dnf packages
-          ansible.builtin.dnf:
-            name: '*'
-            state: latest
-            update_cache: true
-            use_backend: dnf5
-          become: true
-          when:
-            - ansible_facts['distribution'] == 'Fedora'
-            - upgrade | bool
-          tags: [dnf]

@@ -5,8 +5,8 @@ umask 077
 
 test_directory="$(mktemp -d)"
 trap 'rm -rf "$test_directory"' EXIT
-# Resolve macOS's /var and /tmp symlinks so restored absolute paths match.
-test_directory="$(cd "$test_directory" && pwd -P)"
+# Restic restores absolute paths, including the resolved temporary directory.
+test_directory="$(realpath "$test_directory")"
 
 # Keep the test independent of the user's restic repository and credentials.
 unset RESTIC_REPOSITORY_FILE RESTIC_PASSWORD RESTIC_PASSWORD_COMMAND RESTIC_KEY_HINT

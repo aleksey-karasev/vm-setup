@@ -21,11 +21,9 @@ tmux -V
 dig -v
 lsof -nP -a -p "$$" -d cwd >/dev/null
 
-if [[ "$(uname -s)" == Linux ]]; then
-  PATH="$PATH:/usr/sbin:/sbin"
-  command -v iptables
-  command -v ufw
-fi
+PATH="$PATH:/usr/sbin:/sbin"
+command -v iptables
+command -v ufw
 mtr --version
 fail2ban-client --version
 netstat -rn >/dev/null

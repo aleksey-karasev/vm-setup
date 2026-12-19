@@ -52,9 +52,9 @@ apt_packages:
 
 apt_packages_exclude: []
 
-snap_packages: "{{ ['drawio'] if ansible_facts['distribution'] == 'Fedora' else ['drawio', 'btop', 'procs', 'dust'] }}"
+snap_packages: [drawio, btop, procs, dust]
 
-chromium_source: "{{ 'snap' if ansible_facts['distribution'] == 'Ubuntu' else 'dnf' if ansible_facts['distribution'] == 'Fedora' else 'apt' }}"
+chromium_source: "{{ 'snap' if ansible_facts['distribution'] == 'Ubuntu' else 'apt' }}"
 
 pacman_packages:
   - ffmpeg
@@ -112,118 +112,6 @@ pacman_packages:
   - chromium
 
 pacman_packages_exclude: []
-
-dnf_packages:
-  - ffmpeg-free
-  - inkscape
-  - pandoc
-  - texlive-scheme-full
-  - graphviz
-  - ripgrep
-  - duf
-  - fastfetch
-  - fd-find
-  - bat
-  - eza
-  - fish
-  - kitty
-  - fzf
-  - zoxide
-  - direnv
-  - jq
-  - tree
-  - hyperfine
-  - tmux
-  - micro
-  - sqlite
-  - openssh-clients
-  - bind-utils
-  - lsof
-  - iptables-nft
-  - mtr
-  - ufw
-  - fail2ban-server
-  - net-tools
-  - postgresql
-  - git-lfs
-  - git-delta
-  - ShellCheck
-  - shfmt
-  - just
-  - 7zip
-  - wget
-  - rsync
-  - restic
-  - zip
-  - gcc
-  - gcc-c++
-  - make
-  - golang
-  - rust
-  - cargo
-  - cmake
-  - pkgconf-pkg-config
-  - bash-completion
-  - btop
-  - procs
-  - du-dust
-  - chromium
-
-dnf_packages_exclude: []
-
-brew_packages:
-  - ffmpeg
-  - pandoc
-  - texlive
-  - graphviz
-  - ripgrep
-  - duf
-  - fastfetch
-  - fd
-  - bat
-  - eza
-  - fish
-  - fzf
-  - zoxide
-  - direnv
-  - jq
-  - tree
-  - hyperfine
-  - tmux
-  - micro
-  - sqlite
-  - openssh
-  - mtr
-  - fail2ban
-  - libpq
-  - git-lfs
-  - git-delta
-  - shellcheck
-  - shfmt
-  - just
-  - sevenzip
-  - wget
-  - rsync
-  - restic
-  - go
-  - rust
-  - cmake
-  - pkgconf
-  - bash-completion@2
-  - btop
-  - procs
-  - dust
-
-brew_packages_exclude: []
-
-# Chromium's Homebrew cask is disabled; use its maintained ungoogled build.
-brew_casks:
-  - kitty
-  - inkscape
-  - drawio
-  - ungoogled-chromium
-
-brew_casks_exclude: []
 
 uv_python_versions: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
 

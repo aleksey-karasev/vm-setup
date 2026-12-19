@@ -2,10 +2,9 @@
 """Run with Harlequin's uv environment; exercise both databases and the TUI."""
 
 import asyncio
+import os
 import tempfile
-from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import patch
 
 
 async def check_adapter(adapter, app_type):
@@ -32,12 +31,10 @@ async def check_adapter(adapter, app_type):
 
 
 async def main():
-    with tempfile.TemporaryDirectory(prefix="vm-setup-harlequin-") as directory, ExitStack() as paths:
-        # macOS platformdirs ignores XDG_*; isolate paths before Harlequin imports them.
+    with tempfile.TemporaryDirectory(prefix="vm-setup-harlequin-") as directory:
+        # Isolate user data before Harlequin resolves its paths at import time.
         for kind in ("cache", "config", "data"):
-            target = Path(directory) / kind
-            paths.enter_context(patch(f"platformdirs.user_{kind}_dir", return_value=str(target)))
-            paths.enter_context(patch(f"platformdirs.user_{kind}_path", return_value=target))
+            os.environ[f"XDG_{kind.upper()}_HOME"] = str(Path(directory) / kind)
 
         from harlequin.app import Harlequin
         from harlequin_duckdb import DuckDbAdapter

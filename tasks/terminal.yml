@@ -16,14 +16,12 @@
 - name: Configure Kitty
   when: "'kitty' in terminal_packages"
   vars:
-    # Keep an existing user config active, including macOS's Preferences location.
-    kitty_user_configs: >-
-      {{ [xdg_config_home ~ '/kitty/kitty.conf', home ~ '/.config/kitty/kitty.conf']
-         + ([home ~ '/Library/Preferences/kitty/kitty.conf'] if ansible_facts['os_family'] == 'Darwin' else []) }}
+    kitty_user_configs:
+      - "{{ xdg_config_home }}/kitty/kitty.conf"
+      - "{{ home }}/.config/kitty/kitty.conf"
     kitty_config_dir: >-
       {{ lookup('ansible.builtin.env', 'KITTY_CONFIG_DIRECTORY') or
          (kitty_user_configs | select('file') | first | default(kitty_user_configs[0]) | dirname) }}
-    fish_bin: "{{ (homebrew_prefix ~ '/bin/fish') if ansible_facts['os_family'] == 'Darwin' else '/usr/bin/fish' }}"
   block:
     - name: Create the Kitty configuration directory
       ansible.builtin.file:
@@ -43,6 +41,6 @@
         block: |
           include vm-setup-dracula.conf
           {% if 'fish' in terminal_packages %}
-          shell {{ fish_bin | quote }} --login
+          shell /usr/bin/fish --login
           {% endif %}
         create: true
