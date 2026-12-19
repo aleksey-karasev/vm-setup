@@ -12,20 +12,18 @@
   when:
     - ansible_facts['distribution'] == 'Ubuntu'
     - ansible_facts['distribution_release'] == 'noble'
-    - "'fastfetch' in apt_packages and 'fastfetch' not in apt_packages_exclude"
+    - "'fastfetch' in selected_apt_packages"
 
 - name: Install apt packages
   ansible.builtin.apt:
     name: >-
-      {{ (apt_packages + chromium_package) | difference(
-         apt_packages_exclude + mtr_packages_to_skip + rust_packages_to_skip + fastfetch_packages_to_skip) }}
+      {{ selected_apt_packages | difference(mtr_packages_to_skip + rust_packages_to_skip + fastfetch_packages_to_skip) }}
     state: present
     update_cache: true
     # A previous run could have added the PPA before refreshing its index.
     cache_valid_time: "{{ 3600 if fastfetch_ppa is skipped else 0 }}"
   become: true
   vars:
-    chromium_package: "{{ ['chromium'] if chromium_source == 'apt' else [] }}"
     # An existing GTK build already provides the mtr command.
     mtr_packages_to_skip: "{{ ['mtr-tiny'] if mtr_binary.stat.executable | default(false) else [] }}"
     # System Rustup owns the rustc and cargo command paths.
@@ -43,7 +41,11 @@
     - { upstream: bat, packaged: batcat }
   when: ('/usr/bin/' ~ item.packaged) is exists
 
+- name: Configure apt btop
+  ansible.builtin.import_tasks: btop.yml
+  when: "'btop' in selected_apt_packages"
+
 - name: Configure apt Fish and Kitty
   ansible.builtin.import_tasks: terminal.yml
   vars:
-    terminal_packages: "{{ apt_packages | difference(apt_packages_exclude) }}"
+    terminal_packages: "{{ selected_apt_packages }}"

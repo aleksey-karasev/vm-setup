@@ -47,6 +47,13 @@ bash "$(dirname "$0")/check_restic.sh"
 if [ -e /etc/arch-release ]; then
   check pacman -Q drawio-desktop
   check test -f /usr/share/bash-completion/bash_completion
+elif grep -qx 'ID=debian' /etc/os-release; then
+  check dpkg-query -W draw.io btop procs chromium
+  check test -x /usr/bin/drawio
+  check test "$(command -v dust)" = "$HOME/.local/bin/dust"
+  check test "$(command -v btop)" = /usr/bin/btop
+  check test "$(command -v procs)" = /usr/bin/procs
+  check grep -Fx 'color_theme = "dracula"' "${XDG_CONFIG_HOME:-$HOME/.config}/btop/btop.conf"
 else
   check snap list drawio
 fi

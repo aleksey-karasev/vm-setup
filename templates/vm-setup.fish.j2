@@ -1,5 +1,5 @@
 # Managed by vm-setup
-fish_add_path --path --append /snap/bin /usr/local/cuda/bin /opt/cuda/bin
+fish_add_path --path --append {% if ansible_facts.get('distribution') != 'Debian' %}/snap/bin {% endif %}/usr/local/cuda/bin /opt/cuda/bin
 set -q PNPM_HOME; or set -gx PNPM_HOME {{ pnpm_home | quote }}
 fish_add_path --path {{ local_bin | quote }} "$PNPM_HOME/bin"
 

@@ -171,6 +171,10 @@ class DistributionTasks(unittest.TestCase):
             "        if self._task.args['module'] == 'ansible.builtin.tempfile':\n"
             "            return dict(changed=False, path=os.path.join(os.path.dirname(os.environ['TEST_LOG']), 'release-stage'))\n"
             "        if self._task.args['module'] == 'ansible.builtin.uri':\n"
+            "            if '/jgraph/drawio-desktop/' in arguments['url']:\n"
+            "                return dict(changed=False, location='https://github.com/jgraph/drawio-desktop/releases/tag/v32.8.8')\n"
+            "            if '/bootandy/dust/' in arguments['url']:\n"
+            "                return dict(changed=False, location='https://github.com/bootandy/dust/releases/tag/v1.2.8')\n"
             "            if '/lazygit/' in arguments['url']:\n"
             "                return dict(changed=False, location='https://github.com/jesseduffield/lazygit/releases/tag/v0.55.1')\n"
             "            if '/lazydocker/' in arguments['url']:\n"
@@ -195,6 +199,12 @@ class DistributionTasks(unittest.TestCase):
             "                    open(marker, 'w').close()\n"
             "                    return dict(changed=False, size=0)\n"
             "            return dict(changed=False, size=1024)\n"
+            "        if argv and argv[0] == 'dpkg-query' and argv[-1] == 'draw.io':\n"
+            "            status = os.environ['TEST_DRAWIO_STATUS']\n"
+            "            return dict(changed=False, rc=0 if status else 1, stdout=status)\n"
+            "        if isinstance(arguments, str) and arguments.endswith('/dust --version'):\n"
+            "            version = os.environ['TEST_DUST_VERSION'] if self._task.name == 'Check installed dust' else '1.2.8'\n"
+            "            return dict(changed=False, rc=0 if version else 127, stdout=f'Dust {version}')\n"
             "        if isinstance(arguments, str) and arguments.endswith('/lazygit --version'):\n"
             "            return dict(changed=False, rc=0 if os.environ['TEST_LAZYGIT_INSTALLED'] == '1' else 1)\n"
             "        if isinstance(arguments, str) and arguments.endswith('/yq --version'):\n"
@@ -244,11 +254,11 @@ class DistributionTasks(unittest.TestCase):
 
     def playbook(self, distro="Ubuntu", *, tags="apt,snap,docker,gh,nvidia", success=True,
                  architecture="x86_64", failure_message=None,
-                 docker_status=0, docker_daemon=None,
+                 docker_status=0, docker_daemon=None, drawio_status="", dust_version="",
                  lazygit_installed=True, lazydocker_version="", yq_installed=True, mtr_installed=False,
                  rustup_installed=False, release_installed=("actionlint", "dive"),
                  starship_version="", watchexec_version="", rtk_version="", rtk_edition="", empty_font_response=False,
-                 gather_facts=False, distribution_release="noble", **variables):
+                 gather_facts=False, distribution_release="noble", check_mode=False, **variables):
         facts = {
             "distribution": distro,
             "os_family": "Archlinux" if distro == "Archlinux" else "Debian",
@@ -270,10 +280,11 @@ class DistributionTasks(unittest.TestCase):
             play.write_text(yaml.safe_dump(data, sort_keys=False))
         result = subprocess.run(
             ["ansible-playbook", "-i", "localhost,", str(self.base / "local.yml"),
-             "--tags", tags, "-e", json.dumps(settings)],
+             "--tags", tags, "-e", json.dumps(settings), *(["--check"] if check_mode else [])],
             env=dict(os.environ, TEST_LOG=str(self.log), ANSIBLE_NOCOLOR="1",
                      TEST_DOCKER_STATUS=str(docker_status),
                      TEST_DOCKER_DAEMON=base64.b64encode(json.dumps(docker_daemon or {}).encode()).decode(),
+                     TEST_DRAWIO_STATUS=drawio_status, TEST_DUST_VERSION=dust_version,
                      TEST_LAZYGIT_INSTALLED="1" if lazygit_installed else "0",
                      TEST_LAZYDOCKER_VERSION=lazydocker_version,
                      TEST_STARSHIP_VERSION=starship_version,
@@ -401,11 +412,13 @@ class DistributionTasks(unittest.TestCase):
                 self.assertIn("ufw", packages)
                 self.assertNotIn(package, packages)
 
-    def test_debian_chromium_respects_apt_exclusions(self):
-        calls = self.playbook("Debian", tags="apt", apt_packages_exclude=["chromium"])
+    def test_debian_packages_respect_apt_exclusions(self):
+        excluded = ["chromium", "btop", "procs"]
+        calls = self.playbook("Debian", tags="apt", apt_packages_exclude=excluded)
         packages = next(call["arguments"]["name"] for call in calls
                         if call["name"] == "Install apt packages")
-        self.assertNotIn("chromium", packages)
+        self.assertTrue(set(excluded).isdisjoint(packages))
+        self.assertNotIn("Set btop preferences", [call["name"] for call in calls])
 
     def test_system_rustup_supplies_rust_on_apt_and_pacman(self):
         systems = [("Ubuntu", "apt", "golang-go", {"rustc", "cargo"}),
@@ -439,7 +452,8 @@ class DistributionTasks(unittest.TestCase):
         for distro in ("Ubuntu", "Debian", "Archlinux"):
             with self.subTest(distro=distro):
                 self.log.unlink(missing_ok=True)
-                calls = self.playbook(distro, tags="apt,pacman,snap,docker,gh,nvidia")
+                calls = self.playbook(distro, tags="apt,pacman,snap,drawio,dust,docker,gh,nvidia",
+                                      xdg_config_home=str(self.base / "config"))
                 names = [call["name"] for call in calls]
                 self.assertIn("Install Docker Engine", names)
                 self.assertIn("Install GitHub CLI", names)
@@ -447,10 +461,81 @@ class DistributionTasks(unittest.TestCase):
                 self.assertEqual("Install apt packages" in names, distro != "Archlinux")
                 self.assertEqual("Install pacman packages" in names, distro == "Archlinux")
                 snaps = [call["arguments"] for call in calls if call["name"] == "Install snaps"]
-                expected = [] if distro == "Archlinux" else ["drawio", "btop", "procs", "dust"]
-                if distro == "Ubuntu":
-                    expected.append("chromium")
+                expected = ["drawio", "btop", "procs", "dust", "chromium"] if distro == "Ubuntu" else []
                 self.assertEqual(snaps, [f"snap install {package}" for package in expected])
+                for task in ("Install snapd", "Wait for snapd to finish seeding", "Refresh snaps",
+                             "Find the btop snap configuration directory"):
+                    self.assertEqual(task in names, distro == "Ubuntu", task)
+                for task in ("Install the drawio Debian package", "Install or update dust"):
+                    self.assertEqual(task in names, distro == "Debian", task)
+                if distro != "Archlinux":
+                    packages = next(call["arguments"]["name"] for call in calls
+                                    if call["name"] == "Install apt packages")
+                    debian = {"btop", "procs", "chromium"}
+                    self.assertEqual(debian.intersection(packages), debian if distro == "Debian" else set())
+                    self.assertTrue({"snapd", "dust", "du-dust", "drawio"}.isdisjoint(packages))
+                if distro == "Debian":
+                    settings = [call["arguments"] for call in calls if call["name"] == "Set btop preferences"]
+                    self.assertEqual({setting["path"] for setting in settings},
+                                     {str(self.base / "config/btop/btop.conf")})
+                    self.assertIn('color_theme = "dracula"', [setting["line"] for setting in settings])
+
+    def test_debian_drawio_and_dust_sources(self):
+        for arch, deb_arch in (("x86_64", "amd64"), ("aarch64", "arm64")):
+            with self.subTest(arch=arch):
+                self.log.unlink(missing_ok=True)
+                calls = {call["name"]: call for call in self.playbook(
+                    "Debian", tags="drawio,dust", architecture=arch, upgrade=False)}
+                query = calls["Check installed drawio"]["arguments"]["argv"]
+                self.assertEqual(query, ["dpkg-query", "-W", "-f=${db:Status-Status} ${Version}", "draw.io"])
+                base_url = "https://github.com/jgraph/drawio-desktop/releases/download/v32.8.8"
+                package = f"drawio-{deb_arch}-32.8.8.deb"
+                download = calls["Download and verify the drawio archive"]["arguments"]
+                self.assertEqual(download["url"], f"{base_url}/{package}?vm_setup=release-stage")
+                self.assertEqual(download["checksum"], f"sha256:{base_url}/Files-SHA256-Hashes.txt?vm_setup=release-stage")
+                install = calls["Install the drawio Debian package"]
+                self.assertEqual(install["module"], "ansible.builtin.apt")
+                self.assertEqual(install["arguments"]["deb"], str(self.base / "release-stage" / package))
+                self.assertTrue(install["become"])
+                self.assertNotIn("Extract the drawio binary", calls)
+                self.assertNotIn("Install the drawio binary", calls)
+
+                local_bin = self.base / "home/.local/bin"
+                self.assertEqual(calls["Check installed dust"]["arguments"], f"{local_bin}/dust --version")
+                dust = calls["Install or update dust"]
+                self.assertFalse(dust["become"])
+                self.assertEqual(dust["environment"]["DUST_INSTALL"], str(local_bin))
+                self.assertIn("https://raw.githubusercontent.com/bootandy/dust/refs/heads/master/install.sh | bash",
+                              dust["arguments"]["cmd"])
+
+    def test_debian_drawio_and_dust_upgrade_policy(self):
+        for upgrade, status, dust, install_drawio, install_dust in (
+            (False, "installed 32.8.7", "1.2.4", False, False),
+            (False, "config-files 32.8.7", "1.2.4", True, False),
+            (True, "installed 32.8.7", "1.2.8", True, False),
+            (True, "installed 32.8.8", "1.2.4", False, True),
+            (True, "installed 32.9.0", "1.3.0", False, False),
+        ):
+            with self.subTest(upgrade=upgrade, status=status):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook("Debian", tags="drawio,dust", upgrade=upgrade,
+                                      drawio_status=status, dust_version=dust)
+                names = [call["name"] for call in calls]
+                self.assertEqual("Look up the latest drawio release" in names, upgrade or install_drawio)
+                self.assertEqual("Download and verify the drawio archive" in names, install_drawio)
+                self.assertEqual("Install the drawio Debian package" in names, install_drawio)
+                self.assertEqual("Look up the latest dust release" in names, upgrade)
+                self.assertEqual("Install or update dust" in names, install_dust)
+
+    def test_debian_check_mode_skips_release_downloads_and_installer(self):
+        calls = self.playbook("Debian", tags="drawio,dust", check_mode=True)
+        self.assertFalse(any(call["module"].endswith((".uri", ".get_url", ".shell")) for call in calls))
+        self.assertNotIn("Install the drawio Debian package", [call["name"] for call in calls])
+
+    def test_drawio_rejects_unsupported_architecture_before_download(self):
+        calls = self.playbook("Debian", tags="drawio", architecture="ppc64le", success=False,
+                              failure_message="No drawio release for Debian on ppc64le.")
+        self.assertFalse(any(call["module"].endswith((".uri", ".get_url")) for call in calls))
 
     def test_upgrade_and_nvidia_disabled(self):
         calls = self.playbook(upgrade=False, nvidia_enabled=False)
@@ -729,7 +814,7 @@ class LocalTaskFiles(unittest.TestCase):
         original = "scrollback_lines 13579\nshell /bin/bash\n"
         config.write_text(original)
         config.chmod(0o600)
-        options = dict(xdg_config_home=str(xdg),
+        options = dict(xdg_config_home=str(xdg), ansible_facts={"distribution": "Debian"},
                        pnpm_home=str(self.base / "pnpm"), local_bin=str(self.base / ".local/bin"),
                        environment={"KITTY_CONFIG_DIRECTORY": ""})
 
@@ -739,10 +824,16 @@ class LocalTaskFiles(unittest.TestCase):
         self.assertNotIn("/bin/fish", config.read_text())
 
         self.playbook("terminal.yml", terminal_packages=["fish", "kitty"], **options)
-        self.assertTrue((xdg / "fish/conf.d/vm-setup.fish").is_file())
+        fish_config = xdg / "fish/conf.d/vm-setup.fish"
+        self.assertNotIn("/snap/bin", fish_config.read_text())
+        self.assertIn("/usr/local/cuda/bin /opt/cuda/bin", fish_config.read_text())
         self.assertIn("shell /usr/bin/fish --login", config.read_text())
         rerun = self.playbook("terminal.yml", terminal_packages=["fish", "kitty"], **options)
         self.assertRegex(rerun, r"changed=0\s")
+
+        options["ansible_facts"] = {"distribution": "Ubuntu"}
+        self.playbook("terminal.yml", terminal_packages=["fish"], **options)
+        self.assertIn("/snap/bin", fish_config.read_text())
 
         self.playbook("terminal.yml", terminal_packages=["kitty"], **options)
         self.assertIn(original, config.read_text())

@@ -5,6 +5,20 @@
   changed_when: false
   failed_when: false
 
+- name: "Look up the latest {{ tool_name }} release"
+  ansible.builtin.uri:
+    url: "{{ tool_release_url }}"
+    follow_redirects: none
+    status_code: 302
+  register: tool_latest
+  until: tool_latest is succeeded
+  retries: 3
+  delay: 5
+  when:
+    - tool_release_url is defined
+    - tool_before.rc == 0
+    - upgrade | bool
+
 - name: "Install or update {{ tool_name }}"
   ansible.builtin.shell:
     cmd: "set -o pipefail; {{ tool_install if tool_before.rc != 0 else tool_update | default(tool_install) }}"
@@ -14,7 +28,11 @@
   register: tool_run
   changed_when: false
   failed_when: tool_run.rc not in tool_ok_rc | default([0])
-  when: tool_before.rc != 0 or upgrade | bool
+  when:
+    - tool_before.rc != 0 or upgrade | bool
+    - tool_latest is skipped or tool_current_version is version(tool_latest_version, '<')
+  vars:
+    tool_latest_version: "{{ tool_latest.location | basename | regex_replace('^v', '') }}"
 
 - name: "Record {{ tool_name }} version"
   ansible.builtin.command: "{{ tool_bin }} --version"

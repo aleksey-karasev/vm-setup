@@ -27,14 +27,15 @@ if one is needed. Log out and back in afterwards to get the new `PATH` and the
 vm-setup
 ```
 
-Pulls the repo and applies it again, bringing system packages, snaps and every
-tool to the newest version. Arguments go to `ansible-pull`:
+Pulls the repo and applies it again, upgrading system packages, tools and
+Ubuntu snaps. Arguments go to `ansible-pull`.
 
 ```bash
-vm-setup --tags uv,duckdb      # only some components
-vm-setup --skip-tags apt,snap  # skip package lists on Ubuntu and Debian
-vm-setup --skip-tags pacman    # skip the package list on Arch
-vm-setup -e upgrade=false      # install what is missing, upgrade nothing
+vm-setup --tags uv,duckdb        # only some components
+vm-setup --tags apt,drawio,dust  # update Debian packages, draw.io and Dust
+vm-setup --skip-tags apt,snap    # skip Ubuntu package lists
+vm-setup --skip-tags pacman      # skip the package list on Arch
+vm-setup -e upgrade=false        # install what is missing, upgrade nothing
 ```
 
 Global npm packages are updated with `pnpm -g update` after pnpm and Node.js
@@ -51,7 +52,10 @@ fail the play; failures are not treated as successful no-ops.
 | Tag | Installs | Source |
 | --- | --- | --- |
 | `apt` | Fish, Kitty, ffmpeg, inkscape, pandoc, texlive-full, graphviz, ripgrep, duf, Fastfetch, fd, bat, eza, fzf, zoxide, direnv, jq, tree, hyperfine, tmux, micro, sqlite3, SSH client, dig, lsof, iptables, mtr, ufw, Fail2Ban, netstat, psql, git-lfs, git-delta, ShellCheck, shfmt, just, 7zip, wget, rsync, restic, zip, build-essential, Go, rustc, Cargo, cmake, pkg-config | apt |
-| `snap` | drawio, btop, procs, dust, chromium | snap (chromium: apt on Debian) |
+| `apt` (Debian only) | btop, procs, chromium | Debian repositories |
+| `drawio` (Debian only) | draw.io Desktop | official GitHub `.deb` installed with apt |
+| `dust` (Debian only) | Dust | official installer |
+| `snap` (Ubuntu only) | drawio, btop, procs, dust, chromium | snap |
 | `pacman` | on Arch, everything in the `apt` and `snap` rows, and bash-completion | pacman |
 | `docker` | Docker Engine, buildx and compose plugins | Docker's apt repository or pacman on Arch |
 | `gh` | GitHub CLI | GitHub's apt repository or pacman on Arch |
@@ -72,6 +76,18 @@ fail the play; failures are not treated as successful no-ops.
 
 `fd` and `bat` are linked into `~/.local/bin`, because apt installs them as
 `fdfind` and `batcat`.
+
+Debian setup does not install or run Snap. On machines set up with an earlier
+version, existing snaps and their data stay in place. The `apt` tag configures
+btop under `$XDG_CONFIG_HOME/btop` (by default `~/.config/btop`). Use
+`apt_packages_exclude` to skip individual Debian packages.
+
+On Debian, the `drawio` tag downloads the AMD64 or ARM64 package from
+[draw.io Desktop releases](https://github.com/jgraph/drawio-desktop/releases/latest)
+and verifies its SHA-256 checksum before installing it with apt. The `dust`
+tag runs the [Dust installer](https://github.com/bootandy/dust/blob/master/install.sh)
+as the current user, with `~/.local/bin` as the destination. Both tags skip
+downloads for current versions and keep existing installations with `upgrade=false`.
 
 Run `fastfetch` to display system information. Ubuntu 24.04 installs it from
 the upstream PPA. [Fastfetch PPA](https://launchpad.net/~zhangsongcui3371/+archive/ubuntu/fastfetch)
@@ -194,10 +210,12 @@ and dark foregrounds on bright backgrounds. Kitty's preset uses the same palette
 ## Supported systems
 
 Ubuntu 24.04, Ubuntu 26.04, Debian 13 and Arch Linux are supported on a VM
-or under WSL2. Set `systemd=true` in `/etc/wsl.conf` for snaps under WSL2.
+or under WSL2.
+
+On Ubuntu under WSL2, set `systemd=true` in `/etc/wsl.conf` for snaps.
 Snap installs and refreshes retry up to three times after a failure, with a
 15-second delay between attempts, to tolerate temporary Snap Store errors.
-The full default installation requires x86_64 because draw.io's Snap is
+The full default Ubuntu installation requires x86_64 because draw.io's Snap is
 unavailable for ARM64.
 
 On Ubuntu 26.04, bootstrap installs the traditional `sudo` package when
@@ -222,7 +240,8 @@ Every push to `main` runs [the test workflow](.github/workflows/test.yml):
   boot as clean systemd containers with a sudo password, install the full default
   set, must change nothing on a second run, and then execute every installed
   tool ([tests/check.sh](tests/check.sh)).
-  The test user has a persistent systemd user manager and session bus so that
+  The Debian job also checks that Snap is absent. On Ubuntu, the test user
+  has a persistent systemd user manager and session bus so that
   snaps using `core26` can [track application processes](https://canonical.com/lxd/docs/default/reference/release-notes/6/release-notes-6.9/#strict-process-tracking-failures-with-core26-snap-base).
 - The hosted Ubuntu 24.04 VM does the same without texlive-full, and builds
   the NVIDIA driver.
@@ -276,8 +295,8 @@ prerequisites, sudo password handling, argument forwarding and rejection of
 unsupported systems. Ansible evaluates the real task conditions, tags and
 package arguments through a recording action. The checks cover apt, pacman,
 Snap, NVIDIA and WSL routing, shell and font paths, CLI packages, uv tools,
-release architectures and upgrade settings. The suite also gathers real host
-facts and checks the task environment.
+release architectures, Debian draw.io and Dust installs, and upgrade settings.
+The suite also gathers real host facts and checks the task environment.
 
 The Snap tests run the install and refresh tasks against a local fake command,
 covering transient failures, exhausted retries, unchanged reruns and

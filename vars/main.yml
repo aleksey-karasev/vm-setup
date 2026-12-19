@@ -50,8 +50,10 @@ apt_packages:
   - cmake
   - pkg-config
 
+debian_apt_packages: [btop, procs]
 apt_packages_exclude: []
 
+# Ubuntu only
 snap_packages: [drawio, btop, procs, dust]
 
 chromium_source: "{{ 'snap' if ansible_facts['distribution'] == 'Ubuntu' else 'apt' }}"

@@ -2,6 +2,7 @@
 - name: "Install {{ release_tool }} from GitHub releases"
   vars:
     release_architecture: "{{ ansible_facts['architecture'] }}"
+    release_is_deb: "{{ release_deb_package is defined }}"
     release_platform: >-
       {{ release_asset_platform | default(
          {'x86_64': 'linux_amd64', 'aarch64': 'linux_arm64', 'arm64': 'linux_arm64'}.get(release_architecture, '')) }}
@@ -14,7 +15,11 @@
 
     - name: "Check installed {{ release_tool }}"
       ansible.builtin.command:
-        argv: ["{{ release_executable | default(release_tool) }}", --version]
+        # Query the package database without launching a GUI or a previous Snap.
+        argv: >-
+          {{ ['dpkg-query', '-W', '-f=${db:Status-Status} ${Version}', release_deb_package]
+             if release_is_deb else [release_executable | default(release_tool), '--version'] }}
+        expand_argument_vars: false
       register: release_installed
       changed_when: false
       failed_when: false
@@ -23,8 +28,10 @@
     - name: "Install or update {{ release_tool }}"
       when:
         - not ansible_check_mode
-        - release_installed.rc != 0 or upgrade | bool
+        - release_missing or upgrade | bool
       vars:
+        release_missing: >-
+          {{ release_installed.rc != 0 or (release_is_deb and not release_installed.stdout.startswith('installed ')) }}
         release_tag: "{{ release_pinned_tag | default('') or (release_latest.location | basename) }}"
         release_version: "{{ release_tag | regex_replace('^v', '') }}"
         release_asset: "{{ release_tool }}_{{ release_version }}"
@@ -43,11 +50,15 @@
           delay: 5
 
         - name: "Install the {{ release_tool }} release"
-          when: >-
-            release_installed.rc != 0 or release_version_pattern is not defined or
-            (release_installed.stdout | regex_findall(release_version_pattern, multiline=true)
-             | first | default('')) != release_version
+          when: release_missing or release_update_needed
+          become: "{{ release_is_deb }}"
           vars:
+            release_update_needed: >-
+              {{ (release_installed.stdout.split() | last) is version(release_version, '<')
+                 if release_is_deb else
+                 release_version_pattern is not defined or
+                 (release_installed.stdout | regex_findall(release_version_pattern, multiline=true)
+                  | first | default('')) != release_version }}
             release_binary: "{{ release_archive_member | default(release_tool) }}"
             # Start each download with a fresh GitHub asset redirect.
             release_query: "?vm_setup={{ release_stage.path | basename }}"
@@ -73,6 +84,11 @@
               delay: 5
               changed_when: false
 
+            - name: "Install the {{ release_tool }} Debian package"
+              ansible.builtin.apt:
+                deb: "{{ release_stage.path }}/{{ release_archive }}"
+              when: release_is_deb
+
             - name: "Extract the {{ release_tool }} binary"
               ansible.builtin.unarchive:
                 src: "{{ release_stage.path }}/{{ release_archive }}"
@@ -80,6 +96,7 @@
                 remote_src: true
                 include: ["{{ release_binary }}"]
               changed_when: false
+              when: not release_is_deb
 
             - name: "Install the {{ release_tool }} binary"
               ansible.builtin.copy:
@@ -88,6 +105,7 @@
                 remote_src: true
                 mode: "0755"
               become: "{{ release_become | default(false) }}"
+              when: not release_is_deb
           always:
             - name: "Remove the {{ release_tool }} staging directory"
               ansible.builtin.file:

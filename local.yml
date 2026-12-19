@@ -12,7 +12,7 @@
     xdg_config_home: "{{ lookup('ansible.builtin.env', 'XDG_CONFIG_HOME') or (home ~ '/.config') }}"
     btop_config_dir: "{{ xdg_config_home }}/btop"
     machine_vars_file: "{{ home }}/.config/vm-setup/vars.yml"
-    deb_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
+    deb_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}[ansible_facts['architecture']] }}"
     is_wsl: "{{ 'microsoft' in ansible_facts['kernel'] | lower }}"
     ansible_become_exe: "{{ 'sudo.ws' if '/usr/bin/sudo.ws' is exists else 'sudo' }}"
 
@@ -119,13 +119,44 @@
 
         - name: Apt packages
           ansible.builtin.import_tasks: tasks/apt.yml
+          vars:
+            selected_apt_packages: >-
+              {{ (apt_packages + (debian_apt_packages if ansible_facts['distribution'] == 'Debian' else [])
+                  + (['chromium'] if chromium_source == 'apt' else [])) | difference(apt_packages_exclude) }}
           when: ansible_facts['os_family'] == 'Debian'
           tags: [apt]
 
         - name: Snap packages
           ansible.builtin.import_tasks: tasks/snap.yml
-          when: ansible_facts['os_family'] == 'Debian'
+          when: ansible_facts['distribution'] == 'Ubuntu'
           tags: [snap]
+
+        - name: draw.io Desktop
+          ansible.builtin.import_tasks: tasks/github_release.yml
+          vars:
+            release_tool: drawio
+            release_repository: jgraph/drawio-desktop
+            release_deb_package: draw.io
+            release_asset_platform: "{{ deb_arch | default('') }}"
+            release_archive_name: "drawio-{{ release_platform }}-{{ release_version }}.deb"
+            release_checksum_file: Files-SHA256-Hashes.txt
+          when: ansible_facts['distribution'] == 'Debian'
+          tags: [drawio]
+
+        - name: Dust
+          ansible.builtin.import_tasks: tasks/tool.yml
+          vars:
+            tool_name: dust
+            tool_bin: "{{ local_bin }}/dust"
+            tool_release_url: https://github.com/bootandy/dust/releases/latest
+            tool_current_version: "{{ tool_before.stdout.split() | last }}"
+            tool_env:
+              DUST_INSTALL: "{{ local_bin }}"
+            tool_install: curl -fsSL --retry 3 https://raw.githubusercontent.com/bootandy/dust/refs/heads/master/install.sh | bash
+          when:
+            - ansible_facts['distribution'] == 'Debian'
+            - not ansible_check_mode
+          tags: [dust]
 
         - name: Pacman packages
           ansible.builtin.import_tasks: tasks/pacman.yml
