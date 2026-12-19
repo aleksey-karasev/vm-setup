@@ -13,13 +13,13 @@
     mtr_packages_to_skip: "{{ ['mtr'] if mtr_binary.stat.executable | default(false) else [] }}"
     # System Rustup owns the rustc and cargo command paths.
     rust_packages_to_skip: "{{ ['rust'] if rustup_binary.stat.executable | default(false) else [] }}"
-    pacman_packages_to_install: "{{ pacman_packages | difference(pacman_packages_exclude + mtr_packages_to_skip + rust_packages_to_skip) }}"
+    pacman_packages_to_install: "{{ selected_pacman_packages | difference(mtr_packages_to_skip + rust_packages_to_skip) }}"
 
 - name: Configure Arch btop
   ansible.builtin.import_tasks: btop.yml
-  when: "'btop' in (pacman_packages | difference(pacman_packages_exclude))"
+  when: "'btop' in selected_pacman_packages"
 
 - name: Configure Arch Fish and Kitty
   ansible.builtin.import_tasks: terminal.yml
   vars:
-    terminal_packages: "{{ pacman_packages | difference(pacman_packages_exclude) }}"
+    terminal_packages: "{{ selected_pacman_packages }}"

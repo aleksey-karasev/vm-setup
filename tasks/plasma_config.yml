@@ -1,0 +1,104 @@
+---
+- name: Create the Plasma color scheme directory
+  ansible.builtin.file:
+    path: "{{ xdg_data_home }}/color-schemes"
+    state: directory
+
+- name: Install the Plasma Dracula palette
+  ansible.builtin.template:
+    src: VmSetupDracula.colors.j2
+    dest: "{{ xdg_data_home }}/color-schemes/VmSetupDracula.colors"
+    mode: "0644"
+  register: plasma_palette
+
+# A simulated install on a clean machine has no KDE commands yet.
+- name: Configure Plasma for the invoking user
+  when: not ansible_check_mode
+  environment:
+    XDG_CONFIG_HOME: "{{ xdg_config_home }}"
+    XDG_DATA_HOME: "{{ xdg_data_home }}"
+  vars:
+    kconfig_version: "{{ '5' if ansible_facts['distribution_release'] == 'noble' else '6' }}"
+  block:
+    - name: Read the active Plasma color scheme
+      ansible.builtin.command: "kreadconfig{{ kconfig_version }} --file kdeglobals --group General --key ColorScheme"
+      register: current_scheme
+      changed_when: false
+
+    # KDE skips a scheme with the same name even if its colors have changed.
+    - name: Clear the cached scheme name after a Dracula palette update
+      ansible.builtin.command: "kwriteconfig{{ kconfig_version }} --file kdeglobals --group General --key ColorScheme --delete"
+      when:
+        - plasma_palette is changed
+        - current_scheme.stdout == plasma_color_scheme == 'VmSetupDracula'
+      register: plasma_refresh
+
+    # Apply the colors to kdeglobals even before the first graphical login.
+    - name: Apply the Plasma color scheme
+      ansible.builtin.command:
+        argv: [plasma-apply-colorscheme, "{{ plasma_color_scheme }}"]
+      environment:
+        QT_QPA_PLATFORM: offscreen
+      when: current_scheme.stdout != plasma_color_scheme or plasma_refresh is changed
+
+    - name: Check for Kitty on the desktop
+      ansible.builtin.stat:
+        path: /usr/bin/kitty
+        get_checksum: false
+        get_mime: false
+      register: plasma_kitty
+      when: "'kitty' in terminal_packages"
+
+    - name: Look for the JetBrainsMono Nerd Font family
+      ansible.builtin.command:
+        argv: [fc-list, "JetBrainsMono Nerd Font", family]
+      register: plasma_font
+      changed_when: false
+      when: "'JetBrainsMono' in nerd_fonts"
+
+    - name: Read Plasma preferences
+      ansible.builtin.command:
+        argv:
+          - "kreadconfig{{ kconfig_version }}"
+          - --file
+          - "{{ item.file }}"
+          - --group
+          - "{{ item.group }}"
+          - --key
+          - "{{ item.key }}"
+      changed_when: false
+      register: plasma_preferences
+      vars:
+        desktop:
+          - { file: kdeglobals, group: KDE, key: widgetStyle, value: Breeze }
+          - { file: kdeglobals, group: KDE, key: SingleClick, value: "false" }
+          - { file: ksmserverrc, group: General, key: loginMode, value: emptySession }
+          - { file: kwinrc, group: Desktops, key: Number, value: "{{ plasma_virtual_desktops }}" }
+        terminal:
+          - { file: kdeglobals, group: General, key: TerminalApplication, value: kitty }
+          - { file: kdeglobals, group: General, key: TerminalService, value: kitty.desktop }
+        font:
+          - { file: kdeglobals, group: General, key: fixed, value: "JetBrainsMono Nerd Font,10,-1,5,50,0,0,0,0,0" }
+      loop: >-
+        {{ desktop
+           + (terminal if plasma_kitty.stat.executable | default(false) else [])
+           + (font if plasma_font.stdout | default('') else []) }}
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Set changed Plasma preferences
+      ansible.builtin.command:
+        argv:
+          - "kwriteconfig{{ kconfig_version }}"
+          - --file
+          - "{{ current.item.file }}"
+          - --group
+          - "{{ current.item.group }}"
+          - --key
+          - "{{ current.item.key }}"
+          - "{{ current.item.value | string }}"
+      loop: "{{ plasma_preferences.results }}"
+      loop_control:
+        loop_var: current
+        label: "{{ current.item.key }}"
+      when: current.stdout != current.item.value | string

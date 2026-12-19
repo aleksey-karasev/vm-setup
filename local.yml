@@ -10,10 +10,16 @@
     local_bin: "{{ home }}/.local/bin"
     pnpm_home: "{{ home }}/.local/share/pnpm"
     xdg_config_home: "{{ lookup('ansible.builtin.env', 'XDG_CONFIG_HOME') or (home ~ '/.config') }}"
+    xdg_data_home: "{{ lookup('ansible.builtin.env', 'XDG_DATA_HOME') or (home ~ '/.local/share') }}"
     btop_config_dir: "{{ xdg_config_home }}/btop"
     machine_vars_file: "{{ home }}/.config/vm-setup/vars.yml"
     deb_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}[ansible_facts['architecture']] }}"
     is_wsl: "{{ 'microsoft' in ansible_facts['kernel'] | lower }}"
+    manage_plasma: "{{ plasma_enabled | bool and not (is_wsl | bool) }}"
+    selected_apt_packages: >-
+      {{ (apt_packages + (debian_apt_packages if ansible_facts['distribution'] == 'Debian' else [])
+          + (['chromium'] if chromium_source == 'apt' else [])) | difference(apt_packages_exclude) }}
+    selected_pacman_packages: "{{ pacman_packages | difference(pacman_packages_exclude) }}"
     ansible_become_exe: "{{ 'sudo.ws' if '/usr/bin/sudo.ws' is exists else 'sudo' }}"
 
   tasks:
@@ -63,7 +69,8 @@
           when:
             - ansible_facts['os_family'] == 'Archlinux'
             - upgrade | bool
-          tags: [pacman, docker, gh, nvidia]
+            - manage_plasma | bool or ansible_run_tags | difference(['plasma', 'plasma-config']) | length > 0
+          tags: [pacman, docker, gh, nvidia, plasma]
 
         - name: Install prerequisites
           ansible.builtin.command: pacman -S --needed --noconfirm ca-certificates curl fontconfig git libatomic tar unzip xz
@@ -119,10 +126,6 @@
 
         - name: Apt packages
           ansible.builtin.import_tasks: tasks/apt.yml
-          vars:
-            selected_apt_packages: >-
-              {{ (apt_packages + (debian_apt_packages if ansible_facts['distribution'] == 'Debian' else [])
-                  + (['chromium'] if chromium_source == 'apt' else [])) | difference(apt_packages_exclude) }}
           when: ansible_facts['os_family'] == 'Debian'
           tags: [apt]
 
@@ -275,6 +278,20 @@
         - name: Nerd Fonts
           ansible.builtin.import_tasks: tasks/nerd_fonts.yml
           tags: [fonts]
+
+        - name: KDE Plasma desktop
+          ansible.builtin.import_tasks: tasks/plasma.yml
+          when: manage_plasma | bool
+          tags: [plasma]
+
+        - name: KDE Plasma preferences
+          ansible.builtin.import_tasks: tasks/plasma_config.yml
+          vars:
+            terminal_packages: "{{ selected_pacman_packages if ansible_facts['os_family'] == 'Archlinux' else selected_apt_packages }}"
+          when:
+            - manage_plasma | bool
+            - plasma_customize | bool
+          tags: [plasma, plasma-config]
 
         - name: NVIDIA driver, CUDA and container toolkit
           ansible.builtin.import_tasks: tasks/nvidia.yml

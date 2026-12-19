@@ -1,5 +1,6 @@
 """Read-only checks for the tools available in the user's current shell."""
 
+import platform
 import shutil
 import subprocess
 import sys
@@ -71,6 +72,10 @@ def load_settings(distro, machine_vars):
     return settings
 
 
+def enabled(value):
+    return str(value).lower() in ("true", "yes", "on", "1")
+
+
 def command_groups(distro, settings):
     yield "Setup", ["vm-setup", "ansible-pull", "git", "curl"]
     if distro == "arch":
@@ -94,7 +99,10 @@ def command_groups(distro, settings):
     yield "Node.js", ["pnpm", "node"]
     yield "CLI tools", ["gh", "docker", "rtk", "rclone", "duckdb", "lazydocker", "lazygit",
                         "yq", "actionlint", "dive", "watchexec", "starship"]
-    if str(settings["nvidia_enabled"]).lower() in ("true", "yes", "on", "1"):
+    is_wsl = settings.get("is_wsl", "microsoft" in platform.release().lower())
+    if enabled(settings["plasma_enabled"]) and not enabled(is_wsl):
+        yield "KDE Plasma", ["plasmashell", "dolphin", "konsole"]
+    if enabled(settings["nvidia_enabled"]):
         yield "NVIDIA", ["nvcc", "nvidia-ctk", "nvtop"]
 
 

@@ -1,0 +1,78 @@
+---
+# Capture the choice before installing anything. Keep even a masked service.
+- name: Check for a configured login manager
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+    get_mime: false
+  loop:
+    - /etc/systemd/system/display-manager.service
+    - /etc/X11/default-display-manager
+  register: plasma_login
+
+- name: Install KDE Plasma
+  vars:
+    needs_login: "{{ plasma_login.results | selectattr('stat.exists') | list | length == 0 }}"
+  block:
+    # The metapackage recommends SDDM even on machines that already use GDM.
+    - name: Install the Plasma desktop with apt
+      ansible.builtin.apt:
+        name: "{{ (desktop_packages + session_packages + login_packages) | unique }}"
+        state: present
+        install_recommends: false
+        fail_on_autoremove: true
+        policy_rc_d: 101
+      become: true
+      vars:
+        desktop_packages:
+          - kde-plasma-desktop
+          - dbus-user-session
+          - fonts-noto-core
+          - kde-config-screenlocker
+          - konsole
+          - kscreen
+          - plasma-nm
+          - plasma-pa
+          - powerdevil
+          - systemsettings
+          - wireplumber
+          - xdg-desktop-portal-kde
+        # Debian ships both session entries. Ubuntu 24.04 uses X11.
+        session_packages: >-
+          {{ ['kwin-x11', 'xserver-xorg'] if ansible_facts['distribution'] == 'Debian'
+             or ansible_facts['distribution_release'] == 'noble'
+             else ['kwin-wayland'] }}
+        # Even with a Wayland session the stock SDDM greeter uses X11.
+        login_packages: "{{ ['sddm', 'sddm-theme-breeze', 'xserver-xorg', 'xauth'] if needs_login | bool else [] }}"
+      when: ansible_facts['os_family'] == 'Debian'
+
+    - name: Check installed Arch packages
+      ansible.builtin.command: pacman -Qq
+      register: plasma_installed
+      changed_when: false
+      check_mode: false
+      when: ansible_facts['os_family'] == 'Archlinux'
+
+    - name: Install the Plasma desktop with pacman
+      ansible.builtin.command:
+        argv: "{{ ['pacman', '-S', '--needed', '--noconfirm'] + missing_packages }}"
+      environment:
+        LC_ALL: C
+      become: true
+      vars:
+        missing_packages: "{{ ['plasma-meta', 'dolphin', 'konsole', 'noto-fonts'] | difference(plasma_installed.stdout_lines) }}"
+      register: plasma_pacman
+      changed_when: "'there is nothing to do' not in plasma_pacman.stdout"
+      when:
+        - ansible_facts['os_family'] == 'Archlinux'
+        - missing_packages | length > 0
+
+    - name: Enable the login manager for the next boot
+      ansible.builtin.systemd_service:
+        name: "{{ 'plasmalogin' if ansible_facts['os_family'] == 'Archlinux' else 'sddm' }}"
+        enabled: true
+      become: true
+      when:
+        - needs_login | bool
+        - ansible_facts['service_mgr'] == 'systemd'
+        - not ansible_check_mode

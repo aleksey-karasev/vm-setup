@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class Bootstrap(unittest.TestCase):
     def bootstrap(self, distro, *, installed=False, missing_git=False, password=False,
-                  arguments=(), success=True, sudo_ws_installed=False,
+                  arguments=(), success=True, sudo_ws_installed=False, expected_settings=None,
                   forwarded=("--tags", "apt,gh", "-e", "upgrade=false")):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -82,8 +82,8 @@ class Bootstrap(unittest.TestCase):
             settings = base / "home/.config/vm-setup/vars.yml"
             if success:
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                if arguments:
-                    self.assertIn("nvidia_enabled: false", settings.read_text())
+                if expected_settings is not None:
+                    self.assertEqual(yaml.safe_load(settings.read_text()), expected_settings)
             else:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Only Ubuntu, Debian and Arch Linux are supported", result.stderr)
@@ -136,9 +136,18 @@ class Bootstrap(unittest.TestCase):
         self.assertEqual(self.bootstrap("debian", installed=True, forwarded=())[-1][-1], "local.yml")
 
     def test_remember_nvidia_flags(self):
-        calls = self.bootstrap("ubuntu", installed=True, arguments=("--nvidia", "--no-nvidia"))
+        calls = self.bootstrap("ubuntu", installed=True, arguments=("--nvidia", "--no-nvidia"),
+                               expected_settings={"nvidia_enabled": False})
         self.assertNotIn("--nvidia", calls[-1])
         self.assertNotIn("--no-nvidia", calls[-1])
+
+    def test_remember_plasma_independently_of_nvidia(self):
+        for flags, enabled in ((("--plasma",), True), (("--plasma", "--no-plasma"), False)):
+            with self.subTest(flags=flags):
+                calls = self.bootstrap("debian", installed=True, arguments=("--nvidia", *flags),
+                                       forwarded=("--tags", "plasma"),
+                                       expected_settings={"nvidia_enabled": True, "plasma_enabled": enabled})
+                self.assertEqual(calls[-1][-3:], ["--tags", "plasma", "local.yml"])
 
 
 class Doctor(unittest.TestCase):
@@ -231,6 +240,17 @@ class Doctor(unittest.TestCase):
     def test_doctor_rejects_setup_flags_without_saving_them(self):
         self.assertIn("vm-setup doctor", self.doctor("ubuntu", "--help"))
         self.assertIn("takes no arguments", self.doctor("ubuntu", "--nvidia", status=2))
+        self.assertIn("takes no arguments", self.doctor("ubuntu", "--plasma", status=2))
+
+    def test_doctor_checks_plasma_only_on_enabled_native_machines(self):
+        self.settings.write_text("plasma_enabled: true\nis_wsl: false\n")
+        self.assertIn("[FAIL] KDE Plasma — missing dolphin, konsole, plasmashell", self.doctor("arch", status=1))
+        for tool in ("plasmashell", "dolphin", "konsole"):
+            (self.bin / tool).symlink_to(self.bin / "stub")
+        self.assertIn("[OK] KDE Plasma", self.doctor("arch", status=1))
+        for settings in ("plasma_enabled: true\nis_wsl: true\n", "plasma_enabled: false\n"):
+            self.settings.write_text(settings)
+            self.assertNotIn("KDE Plasma", self.doctor("arch", status=1))
 
     def test_invalid_settings_are_reported(self):
         self.settings.write_text("uv_tools: [\n")
@@ -264,6 +284,14 @@ class DistributionTasks(unittest.TestCase):
             "            return dict(changed=False, stat=dict(executable=os.environ['TEST_MTR_INSTALLED'] == '1'))\n"
             "        if isinstance(arguments, dict) and arguments.get('path') == '/usr/bin/rustup':\n"
             "            return dict(changed=False, stat=dict(executable=os.environ['TEST_RUSTUP_INSTALLED'] == '1'))\n"
+            "        if self._task.name == 'Check for a configured login manager':\n"
+            "            return dict(changed=False, stat=dict(exists=arguments['path'] == os.environ['TEST_LOGIN_MANAGER']))\n"
+            "        if arguments == 'pacman -Qq':\n"
+            "            return dict(changed=False, rc=0, stdout_lines=['konsole'])\n"
+            "        if self._task.name == 'Check for Kitty on the desktop':\n"
+            "            return dict(changed=False, stat=dict(executable=True))\n"
+            "        if argv and argv[0] == 'fc-list':\n"
+            "            return dict(changed=False, rc=0, stdout='JetBrainsMono Nerd Font')\n"
             "        if self._task.args['module'] == 'ansible.builtin.tempfile':\n"
             "            return dict(changed=False, path=os.path.join(os.path.dirname(os.environ['TEST_LOG']), 'release-stage'))\n"
             "        if self._task.args['module'] == 'ansible.builtin.uri':\n"
@@ -354,7 +382,7 @@ class DistributionTasks(unittest.TestCase):
                  lazygit_installed=True, lazydocker_version="", yq_installed=True, mtr_installed=False,
                  rustup_installed=False, release_installed=("actionlint", "dive"),
                  starship_version="", watchexec_version="", rtk_version="", rtk_edition="", empty_font_response=False,
-                 gather_facts=False, distribution_release="noble", check_mode=False, **variables):
+                 gather_facts=False, distribution_release="noble", check_mode=False, login_manager="", **variables):
         facts = {
             "distribution": distro,
             "os_family": "Archlinux" if distro == "Archlinux" else "Debian",
@@ -379,6 +407,7 @@ class DistributionTasks(unittest.TestCase):
              "--tags", tags, "-e", json.dumps(settings), *(["--check"] if check_mode else [])],
             env=dict(os.environ, TEST_LOG=str(self.log), ANSIBLE_NOCOLOR="1",
                      TEST_DOCKER_STATUS=str(docker_status),
+                     TEST_LOGIN_MANAGER=login_manager,
                      TEST_DOCKER_DAEMON=base64.b64encode(json.dumps(docker_daemon or {}).encode()).decode(),
                      TEST_DRAWIO_STATUS=drawio_status, TEST_DUST_VERSION=dust_version,
                      TEST_LAZYGIT_INSTALLED="1" if lazygit_installed else "0",
@@ -637,6 +666,91 @@ class DistributionTasks(unittest.TestCase):
         self.assertNotIn("Upgrade installed apt packages", [call["name"] for call in calls])
         self.assertNotIn("Refresh snaps", [call["name"] for call in calls])
         self.assertFalse(any("nvidia" in str(call).lower() for call in calls))
+
+    def test_plasma_opt_in_and_wsl(self):
+        for overrides in ({}, {"plasma_enabled": True, "is_wsl": True}):
+            with self.subTest(overrides=overrides):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook("Archlinux", tags="plasma", **overrides)
+                self.assertFalse(any("plasma" in call["name"].lower() for call in calls))
+                self.assertNotIn("Upgrade installed pacman packages", [call["name"] for call in calls])
+                self.assertNotIn("Check for a configured login manager", [call["name"] for call in calls])
+
+    def test_plasma_install_and_user_settings(self):
+        for distro, release, version in (("Ubuntu", "noble", "5"), ("Ubuntu", "resolute", "6"),
+                                         ("Debian", "trixie", "6"), ("Archlinux", "", "6")):
+            with self.subTest(distro=distro, release=release):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook(distro, tags="plasma", distribution_release=release, plasma_enabled=True)
+                tasks = {call["name"]: call for call in calls}
+                arch = distro == "Archlinux"
+                if arch:
+                    install = tasks["Install the Plasma desktop with pacman"]
+                    self.assertLess(calls.index(tasks["Upgrade installed pacman packages"]), calls.index(install))
+                    self.assertEqual(install["environment"]["LC_ALL"], "C")
+                    argv = install["arguments"]["argv"]
+                    self.assertEqual(argv[:4], ["pacman", "-S", "--needed", "--noconfirm"])
+                    # The recorder reports Konsole already installed.
+                    self.assertEqual(set(argv[4:]), {"plasma-meta", "dolphin", "noto-fonts"})
+                else:
+                    install = tasks["Install the Plasma desktop with apt"]
+                    args = install["arguments"]
+                    self.assertEqual(args["state"], "present")
+                    self.assertFalse(args["install_recommends"])
+                    self.assertEqual(args["policy_rc_d"], 101)
+                    self.assertTrue({"kde-plasma-desktop", "sddm", "xserver-xorg"}.issubset(args["name"]))
+                    self.assertIn("kwin-wayland" if release == "resolute" else "kwin-x11", args["name"])
+                self.assertTrue(install["become"])
+                login = tasks["Enable the login manager for the next boot"]
+                self.assertTrue(login["become"])
+                self.assertEqual(login["arguments"], {"name": "plasmalogin" if arch else "sddm", "enabled": True})
+                apply = tasks["Apply the Plasma color scheme"]
+                self.assertFalse(apply["become"])
+                self.assertEqual(apply["arguments"]["argv"], ["plasma-apply-colorscheme", "VmSetupDracula"])
+                self.assertEqual(apply["environment"]["QT_QPA_PLATFORM"], "offscreen")
+                writes = [call for call in calls if call["name"] == "Set changed Plasma preferences"]
+                self.assertTrue(all(not call["become"] for call in writes))
+                settings = [call["arguments"]["argv"] for call in writes]
+                self.assertTrue(all(args[0] == "kwriteconfig" + version for args in settings))
+                values = {args[-2]: str(args[-1]) for args in settings}
+                self.assertEqual(values["Number"], "4")
+                self.assertEqual(values["TerminalService"], "kitty.desktop")
+                self.assertIn("JetBrainsMono Nerd Font", values["fixed"])
+
+    def test_plasma_preserves_login_manager_and_can_skip_customization(self):
+        for distro, manager in (("Debian", "/etc/X11/default-display-manager"),
+                                ("Archlinux", "/etc/systemd/system/display-manager.service")):
+            with self.subTest(distro=distro):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook(distro, tags="plasma", login_manager=manager, upgrade=False,
+                                      plasma_enabled=True, plasma_customize=False)
+                tasks = {call["name"]: call for call in calls}
+                self.assertNotIn("Upgrade installed pacman packages", tasks)
+                self.assertNotIn("Enable the login manager for the next boot", tasks)
+                self.assertNotIn("Install the Plasma Dracula palette", tasks)
+                if distro == "Debian":
+                    self.assertNotIn("sddm", tasks["Install the Plasma desktop with apt"]["arguments"]["name"])
+                else:
+                    self.assertIn("Install the Plasma desktop with pacman", tasks)
+
+    def test_plasma_config_tag_respects_exclusions(self):
+        for distro in ("Ubuntu", "Archlinux"):
+            with self.subTest(distro=distro):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook(distro, tags="plasma-config", plasma_enabled=True,
+                                      apt_packages_exclude=["kitty"], pacman_packages_exclude=["kitty"],
+                                      nerd_fonts=[], plasma_color_scheme="BreezeDark", plasma_virtual_desktops=2)
+                names = [call["name"] for call in calls]
+                self.assertNotIn("Upgrade installed pacman packages", names)
+                self.assertNotIn("Check for a configured login manager", names)
+                self.assertNotIn("Check for Kitty on the desktop", names)
+                self.assertNotIn("Look for the JetBrainsMono Nerd Font family", names)
+                apply = next(call for call in calls if call["name"] == "Apply the Plasma color scheme")
+                self.assertEqual(apply["arguments"]["argv"][-1], "BreezeDark")
+                values = {args[-2]: str(args[-1]) for args in
+                          (call["arguments"]["argv"] for call in calls if call["name"] == "Set changed Plasma preferences")}
+                self.assertEqual(values, {"widgetStyle": "Breeze", "SingleClick": "false",
+                                          "Number": "2", "loginMode": "emptySession"})
 
     def test_ubuntu_nvidia_and_wsl(self):
         for wsl in (False, True):
@@ -945,6 +1059,38 @@ class LocalTaskFiles(unittest.TestCase):
     def test_nerd_fonts_on_a_clean_home_in_check_mode(self):
         self.playbook("nerd_fonts.yml", "--check", nerd_fonts=["JetBrainsMono"], upgrade=False)
         self.assertFalse((self.base / ".local/share/fonts").exists())
+
+    def test_plasma_config_on_a_clean_home_in_check_mode(self):
+        (self.base / "templates").symlink_to(ROOT / "templates", target_is_directory=True)
+        data = self.base / "data home"
+        self.playbook("plasma_config.yml", "--check", xdg_data_home=str(data))
+        self.assertFalse(data.exists())
+
+    @unittest.skipUnless(shutil.which("plasma-apply-colorscheme"), "requires a Plasma installation")
+    def test_plasma_preserves_existing_config_and_repeats_cleanly(self):
+        (self.base / "templates").symlink_to(ROOT / "templates", target_is_directory=True)
+        config, data = self.base / "config home", self.base / "data home"
+        config.mkdir(mode=0o700)
+        globals_file = config / "kdeglobals"
+        # KDE must reload a stale palette even when the scheme name already matches.
+        globals_file.write_text("[General]\nColorScheme=VmSetupDracula\nTerminalService=custom.desktop\n"
+                                "[KDE]\nSingleClick=true\nOther=preserve\n")
+        globals_file.chmod(0o600)
+        options = dict(xdg_data_home=str(data), xdg_config_home=str(config),
+                       ansible_facts={"distribution_release": "" if shutil.which("kreadconfig6") else "noble"},
+                       terminal_packages=[], nerd_fonts=[], plasma_virtual_desktops=3,
+                       plasma_color_scheme="VmSetupDracula",
+                       environment={"HOME": str(self.base), "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent"})
+        self.playbook("plasma_config.yml", **options)
+        self.assertTrue((data / "color-schemes/VmSetupDracula.colors").is_file())
+        settings = globals_file.read_text().splitlines()
+        for line in ("ColorScheme=VmSetupDracula", "BackgroundNormal=40,42,54", "DecorationFocus=189,147,249",
+                     "SingleClick=false", "TerminalService=custom.desktop", "Other=preserve"):
+            self.assertIn(line, settings)
+        self.assertIn("Number=3", (config / "kwinrc").read_text())
+        self.assertEqual(config.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(globals_file.stat().st_mode & 0o777, 0o600)
+        self.assertRegex(self.playbook("plasma_config.yml", **options), r"changed=0\s")
 
     def test_shell_keeps_private_bashrc(self):
         bashrc = self.base / ".bashrc"
