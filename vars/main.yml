@@ -144,6 +144,11 @@ uv_tools:
 nerd_fonts:
   - JetBrainsMono
 
+plasma_enabled: false
+plasma_customize: true
+plasma_color_scheme: VmSetupDracula
+plasma_virtual_desktops: 4
+
 nvidia_enabled: false
 
 nvidia_driver_package: nvidia-open

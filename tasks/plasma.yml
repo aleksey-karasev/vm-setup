@@ -1,0 +1,107 @@
+---
+# Capture the choice before installing anything. Keep even a masked service.
+- name: Check for a configured login manager
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+    get_mime: false
+  loop:
+    - /etc/systemd/system/display-manager.service
+    - /etc/X11/default-display-manager
+  register: plasma_login
+
+- name: Install KDE Plasma
+  vars:
+    needs_login: "{{ plasma_login.results | selectattr('stat.exists') | list | length == 0 }}"
+  block:
+    # The metapackage recommends SDDM even on machines that already use GDM.
+    - name: Configure Plasma packages on Ubuntu and Debian
+      when: ansible_facts['os_family'] == 'Debian'
+      become: true
+      vars:
+        plasma_packages: "{{ (desktop_packages + session_packages + login_packages) | unique }}"
+        desktop_packages:
+          - kde-plasma-desktop
+          - dbus-user-session
+          - fonts-noto-core
+          - kde-config-screenlocker
+          - konsole
+          - kscreen
+          - plasma-nm
+          - plasma-pa
+          - powerdevil
+          - systemsettings
+          - wireplumber
+          - xdg-desktop-portal-kde
+        # Debian ships both session entries. Ubuntu 24.04 uses X11.
+        session_packages: >-
+          {{ ['kwin-x11', 'xserver-xorg'] if ansible_facts['distribution'] == 'Debian'
+             or ansible_facts['distribution_release'] == 'noble'
+             else ['kwin-wayland'] }}
+        # Even with a Wayland session the stock SDDM greeter uses X11.
+        login_packages: "{{ ['sddm', 'sddm-theme-breeze', 'xserver-xorg', 'xauth'] if needs_login | bool else [] }}"
+        removals: "{{ plasma_plan.stdout_lines | default([]) | select('match', '^(Remv|Purg) ') | list }}"
+        replace_fuse: >-
+          {{ removals | length == 1 and removals[0] is match('^Remv fuse ')
+             and plasma_plan.stdout_lines | select('match', '^Inst fuse3 ') | list | length > 0 }}
+      block:
+        # Noble's restic recommends fuse. The KDE portal requires its replacement, fuse3.
+        - name: Preview the Plasma package changes on Ubuntu 24.04
+          ansible.builtin.apt:
+            name: "{{ plasma_packages }}"
+            state: present
+            install_recommends: false
+          check_mode: true
+          changed_when: false
+          register: plasma_plan
+          when:
+            - ansible_facts['distribution'] == 'Ubuntu'
+            - ansible_facts['distribution_release'] == 'noble'
+
+        - name: Replace legacy fuse only when it is the sole removal
+          ansible.builtin.apt:
+            name: fuse3
+            state: present
+            install_recommends: false
+          when: replace_fuse | bool
+
+        - name: Install the Plasma desktop with apt
+          ansible.builtin.apt:
+            name: "{{ plasma_packages }}"
+            state: present
+            install_recommends: false
+            fail_on_autoremove: true
+            policy_rc_d: 101
+          # Check mode already previewed the desktop and cannot see the simulated swap.
+          when: not (ansible_check_mode and replace_fuse | bool)
+
+    - name: Check installed Arch packages
+      ansible.builtin.command: pacman -Qq
+      register: plasma_installed
+      changed_when: false
+      check_mode: false
+      when: ansible_facts['os_family'] == 'Archlinux'
+
+    - name: Install the Plasma desktop with pacman
+      ansible.builtin.command:
+        argv: "{{ ['pacman', '-S', '--needed', '--noconfirm'] + missing_packages }}"
+      environment:
+        LC_ALL: C
+      become: true
+      vars:
+        missing_packages: "{{ ['plasma-meta', 'dolphin', 'konsole', 'noto-fonts'] | difference(plasma_installed.stdout_lines) }}"
+      register: plasma_pacman
+      changed_when: "'there is nothing to do' not in plasma_pacman.stdout"
+      when:
+        - ansible_facts['os_family'] == 'Archlinux'
+        - missing_packages | length > 0
+
+    - name: Enable the login manager for the next boot
+      ansible.builtin.systemd_service:
+        name: "{{ 'plasmalogin' if ansible_facts['os_family'] == 'Archlinux' else 'sddm' }}"
+        enabled: true
+      become: true
+      when:
+        - needs_login | bool
+        - ansible_facts['service_mgr'] == 'systemd'
+        - not ansible_check_mode

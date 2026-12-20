@@ -60,6 +60,8 @@ main() {
     case "$arg" in
       --nvidia) remember nvidia_enabled true ;;
       --no-nvidia) remember nvidia_enabled false ;;
+      --plasma) remember plasma_enabled true ;;
+      --no-plasma) remember plasma_enabled false ;;
       *) pull_args+=("$arg") ;;
     esac
   done

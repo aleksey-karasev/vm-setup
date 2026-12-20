@@ -16,8 +16,9 @@ On Ubuntu under WSL2, set `systemd=true` under `[boot]` in `/etc/wsl.conf`.
 curl -fsSL https://raw.githubusercontent.com/aleksey-karasev/vm-setup/main/bootstrap.sh | bash
 ```
 
-To include NVIDIA support on the first run, replace the final `bash` with
-`bash -s -- --nvidia`.
+To include KDE Plasma or NVIDIA support on the first run, replace the final
+`bash` with `bash -s -- --plasma` or `bash -s -- --nvidia`. You can combine
+both flags.
 
 The script installs Git and Ansible if needed, checks out the repo in
 `~/.local/share/vm-setup` and applies [local.yml](local.yml). Log out and
@@ -53,3 +54,27 @@ Run `vm-setup --nvidia` to install the NVIDIA driver, CUDA, the container
 toolkit and nvtop. Reboot after a driver change. WSL2 uses the Windows
 driver. Both `--nvidia` and `--no-nvidia` save your choice for future runs.
 Disabling NVIDIA leaves installed packages in place.
+
+### KDE Plasma
+
+Plasma is optional and skipped on WSL. Both flags save your choice.
+
+```bash
+vm-setup --plasma                 # Include Plasma in the full setup
+vm-setup --plasma --tags plasma   # Add Plasma separately
+vm-setup --tags plasma-config     # Reapply preferences once enabled
+vm-setup --no-plasma              # Stop managing Plasma and keep the installation
+```
+
+Select Plasma at your next login. If there is no configured login manager,
+the playbook sets one up for the next boot. It leaves existing login managers,
+panels, shortcuts and monitor layouts alone.
+
+Plasma uses Dracula colors, Breeze widgets, double-click activation, four
+virtual desktops and an empty session at login. The full setup also sets
+Kitty as the default terminal and JetBrainsMono Nerd Font as the fixed-width
+font. It skips either preference if you exclude the tool or it is missing.
+
+Set `plasma_customize: false` in `~/.config/vm-setup/vars.yml` to install
+Plasma without managing your preferences. To change individual defaults,
+use settings such as `plasma_virtual_desktops: 2` or `plasma_color_scheme: BreezeDark`.

@@ -100,6 +100,17 @@ jobs:
         if: startsWith(matrix.image, 'debian')
         run: docker exec machine test ! -e /usr/bin/snap
 
+      - name: Install Plasma outside WSL mode and verify the saved choice
+        if: inputs.args == ''
+        run: |
+          tests/bootstrap.exp --plasma --tags plasma
+          tests/bootstrap.exp --tags plasma -e upgrade=false | tee plasma-rerun.log
+          grep -q 'Read Plasma preferences' plasma-rerun.log
+          grep -q 'changed=0 ' plasma-rerun.log
+          docker exec --user dev machine bash -li /repo/tests/check_plasma.sh
+          docker exec --user dev machine python3 /repo/tests/test_distributions.py \
+            LocalTaskFiles.test_plasma_preserves_existing_config_and_repeats_cleanly
+
       - name: Machine state after a failure
         if: failure()
         run: |

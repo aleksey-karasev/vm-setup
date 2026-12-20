@@ -1,0 +1,42 @@
+[General]
+Name=Dracula (vm-setup)
+ColorScheme=VmSetupDracula
+
+{% set background = '40,42,54' %}
+{% set dark = '33,34,44' %}
+{% set selection = '68,71,90' %}
+{% set foreground = '248,248,242' %}
+{% set purple = '189,147,249' %}
+{% set cyan = '139,233,253' %}
+{% for group, normal, alternate in [
+    ('Window', background, dark),
+    ('View', dark, background),
+    ('Button', selection, background),
+    ('Selection', selection, dark),
+    ('Tooltip', dark, background),
+    ('Complementary', dark, background),
+    ('Header', background, dark),
+    ('Header][Inactive', dark, background)
+] %}
+[Colors:{{ group }}]
+BackgroundNormal={{ normal }}
+BackgroundAlternate={{ alternate }}
+DecorationFocus={{ purple }}
+DecorationHover={{ cyan }}
+ForegroundNormal={{ foreground }}
+ForegroundInactive=163,172,204
+ForegroundActive={{ purple }}
+ForegroundLink={{ cyan }}
+ForegroundVisited=255,121,198
+ForegroundNegative=255,85,85
+ForegroundNeutral=241,250,140
+ForegroundPositive=80,250,123
+
+{% endfor %}
+[WM]
+activeBackground={{ background }}
+activeForeground={{ foreground }}
+activeBlend={{ purple }}
+inactiveBackground={{ dark }}
+inactiveForeground=163,172,204
+inactiveBlend={{ selection }}
