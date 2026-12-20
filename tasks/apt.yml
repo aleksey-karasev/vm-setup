@@ -1,18 +1,37 @@
 ---
-- name: Add the Fastfetch PPA for Ubuntu 24.04
-  ansible.builtin.deb822_repository:
-    name: zhangsongcui3371-ubuntu-fastfetch-noble
-    types: deb
-    uris: https://ppa.launchpadcontent.net/zhangsongcui3371/fastfetch/ubuntu
-    suites: noble
-    components: main
-    signed_by: https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xEB65EE19D802F3EB1A13CFE47E2E5CB4D4865F21
-  become: true
-  register: fastfetch_ppa
+- name: Configure the Fastfetch PPA for Ubuntu 24.04
   when:
     - ansible_facts['distribution'] == 'Ubuntu'
     - ansible_facts['distribution_release'] == 'noble'
     - "'fastfetch' in selected_apt_packages"
+  block:
+    - name: Fetch the Fastfetch PPA signing key
+      ansible.builtin.uri:
+        url: https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xEB65EE19D802F3EB1A13CFE47E2E5CB4D4865F21
+        return_content: true
+      register: fastfetch_key
+      check_mode: false
+
+    - name: Check that the keyserver returned an armored public key
+      ansible.builtin.assert:
+        that:
+          - fastfetch_key.content.startswith('-----BEGIN PGP PUBLIC KEY BLOCK-----')
+          - fastfetch_key.content.rstrip().endswith('-----END PGP PUBLIC KEY BLOCK-----')
+        fail_msg: The Fastfetch keyserver response is missing the public key.
+        quiet: true
+
+    - name: Add the Fastfetch PPA for Ubuntu 24.04
+      ansible.builtin.deb822_repository:
+        name: zhangsongcui3371-ubuntu-fastfetch-noble
+        types: deb
+        uris: https://ppa.launchpadcontent.net/zhangsongcui3371/fastfetch/ubuntu
+        suites: noble
+        components: main
+        # The keyserver varies the order of these optional armor headers.
+        signed_by: >-
+          {{ fastfetch_key.content | regex_replace('(?m)^(Comment|Version):.*\n', '') }}
+      become: true
+      register: fastfetch_ppa
 
 - name: Install apt packages
   ansible.builtin.apt:

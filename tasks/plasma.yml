@@ -15,15 +15,11 @@
     needs_login: "{{ plasma_login.results | selectattr('stat.exists') | list | length == 0 }}"
   block:
     # The metapackage recommends SDDM even on machines that already use GDM.
-    - name: Install the Plasma desktop with apt
-      ansible.builtin.apt:
-        name: "{{ (desktop_packages + session_packages + login_packages) | unique }}"
-        state: present
-        install_recommends: false
-        fail_on_autoremove: true
-        policy_rc_d: 101
+    - name: Configure Plasma packages on Ubuntu and Debian
+      when: ansible_facts['os_family'] == 'Debian'
       become: true
       vars:
+        plasma_packages: "{{ (desktop_packages + session_packages + login_packages) | unique }}"
         desktop_packages:
           - kde-plasma-desktop
           - dbus-user-session
@@ -44,7 +40,40 @@
              else ['kwin-wayland'] }}
         # Even with a Wayland session the stock SDDM greeter uses X11.
         login_packages: "{{ ['sddm', 'sddm-theme-breeze', 'xserver-xorg', 'xauth'] if needs_login | bool else [] }}"
-      when: ansible_facts['os_family'] == 'Debian'
+        removals: "{{ plasma_plan.stdout_lines | default([]) | select('match', '^(Remv|Purg) ') | list }}"
+        replace_fuse: >-
+          {{ removals | length == 1 and removals[0] is match('^Remv fuse ')
+             and plasma_plan.stdout_lines | select('match', '^Inst fuse3 ') | list | length > 0 }}
+      block:
+        # Noble's restic recommends fuse. The KDE portal requires its replacement, fuse3.
+        - name: Preview the Plasma package changes on Ubuntu 24.04
+          ansible.builtin.apt:
+            name: "{{ plasma_packages }}"
+            state: present
+            install_recommends: false
+          check_mode: true
+          changed_when: false
+          register: plasma_plan
+          when:
+            - ansible_facts['distribution'] == 'Ubuntu'
+            - ansible_facts['distribution_release'] == 'noble'
+
+        - name: Replace legacy fuse only when it is the sole removal
+          ansible.builtin.apt:
+            name: fuse3
+            state: present
+            install_recommends: false
+          when: replace_fuse | bool
+
+        - name: Install the Plasma desktop with apt
+          ansible.builtin.apt:
+            name: "{{ plasma_packages }}"
+            state: present
+            install_recommends: false
+            fail_on_autoremove: true
+            policy_rc_d: 101
+          # Check mode already previewed the desktop and cannot see the simulated swap.
+          when: not (ansible_check_mode and replace_fuse | bool)
 
     - name: Check installed Arch packages
       ansible.builtin.command: pacman -Qq

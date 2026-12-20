@@ -19,6 +19,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+FASTFETCH_KEY = "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nkey-data\n-----END PGP PUBLIC KEY BLOCK-----\n"
 
 
 class Bootstrap(unittest.TestCase):
@@ -286,6 +287,9 @@ class DistributionTasks(unittest.TestCase):
             "            return dict(changed=False, stat=dict(executable=os.environ['TEST_RUSTUP_INSTALLED'] == '1'))\n"
             "        if self._task.name == 'Check for a configured login manager':\n"
             "            return dict(changed=False, stat=dict(exists=arguments['path'] == os.environ['TEST_LOGIN_MANAGER']))\n"
+            "        if self._task.name == 'Preview the Plasma package changes on Ubuntu 24.04':\n"
+            "            if not self._task.check_mode: raise AssertionError('The apt preview must only simulate installation')\n"
+            "            return dict(changed=False, stdout_lines=os.environ['TEST_PLASMA_PLAN'].splitlines())\n"
             "        if arguments == 'pacman -Qq':\n"
             "            return dict(changed=False, rc=0, stdout_lines=['konsole'])\n"
             "        if self._task.name == 'Check for Kitty on the desktop':\n"
@@ -295,6 +299,8 @@ class DistributionTasks(unittest.TestCase):
             "        if self._task.args['module'] == 'ansible.builtin.tempfile':\n"
             "            return dict(changed=False, path=os.path.join(os.path.dirname(os.environ['TEST_LOG']), 'release-stage'))\n"
             "        if self._task.args['module'] == 'ansible.builtin.uri':\n"
+            "            if 'keyserver.ubuntu.com/' in arguments['url']:\n"
+            "                return dict(changed=False, content=os.environ['TEST_FASTFETCH_KEY'])\n"
             "            if '/jgraph/drawio-desktop/' in arguments['url']:\n"
             "                return dict(changed=False, location='https://github.com/jgraph/drawio-desktop/releases/tag/v32.8.8')\n"
             "            if '/bootandy/dust/' in arguments['url']:\n"
@@ -382,7 +388,8 @@ class DistributionTasks(unittest.TestCase):
                  lazygit_installed=True, lazydocker_version="", yq_installed=True, mtr_installed=False,
                  rustup_installed=False, release_installed=("actionlint", "dive"),
                  starship_version="", watchexec_version="", rtk_version="", rtk_edition="", empty_font_response=False,
-                 gather_facts=False, distribution_release="noble", check_mode=False, login_manager="", **variables):
+                 gather_facts=False, distribution_release="noble", check_mode=False, login_manager="",
+                 plasma_plan="", fastfetch_key=FASTFETCH_KEY, **variables):
         facts = {
             "distribution": distro,
             "os_family": "Archlinux" if distro == "Archlinux" else "Debian",
@@ -408,6 +415,8 @@ class DistributionTasks(unittest.TestCase):
             env=dict(os.environ, TEST_LOG=str(self.log), ANSIBLE_NOCOLOR="1",
                      TEST_DOCKER_STATUS=str(docker_status),
                      TEST_LOGIN_MANAGER=login_manager,
+                     TEST_PLASMA_PLAN=plasma_plan,
+                     TEST_FASTFETCH_KEY=fastfetch_key,
                      TEST_DOCKER_DAEMON=base64.b64encode(json.dumps(docker_daemon or {}).encode()).decode(),
                      TEST_DRAWIO_STATUS=drawio_status, TEST_DUST_VERSION=dust_version,
                      TEST_LAZYGIT_INSTALLED="1" if lazygit_installed else "0",
@@ -519,12 +528,29 @@ class DistributionTasks(unittest.TestCase):
                                       apt_packages_exclude=excludes)
                 install = next(call["arguments"] for call in calls if call["name"] == "Install apt packages")
                 ppas = [call for call in calls if call["module"] == "ansible.builtin.deb822_repository"]
+                self.assertEqual("Fetch the Fastfetch PPA signing key" in [call["name"] for call in calls], add_ppa)
                 self.assertEqual("fastfetch" in install["name"], "fastfetch" not in excludes)
                 self.assertEqual(len(ppas), int(add_ppa))
                 self.assertEqual(int(install["cache_valid_time"]), 0 if add_ppa else 3600)
                 if add_ppa:
                     self.assertEqual(ppas[0]["arguments"]["suites"], "noble")
                     self.assertTrue(install["update_cache"])
+
+    def test_fastfetch_keyserver_header_order_does_not_change_the_ppa(self):
+        for headers in ("Comment: Hostname: \nVersion: Hockeypuck 2.2\n",
+                        "Version: Hockeypuck 2.2\nComment: Hostname: \n"):
+            with self.subTest(headers=headers):
+                self.log.unlink(missing_ok=True)
+                key = FASTFETCH_KEY.replace("\n\n", f"\n{headers}\n")
+                calls = self.playbook(tags="apt", fastfetch_key=key)
+                ppa = next(call["arguments"] for call in calls
+                           if call["module"] == "ansible.builtin.deb822_repository")
+                self.assertEqual(ppa["signed_by"], FASTFETCH_KEY)
+
+    def test_fastfetch_rejects_an_invalid_keyserver_response_before_writing_the_source(self):
+        calls = self.playbook(tags="apt", fastfetch_key="<html>Service unavailable</html>",
+                              success=False, failure_message="missing the public key")
+        self.assertNotIn("ansible.builtin.deb822_repository", [call["module"] for call in calls])
 
     def test_preserve_existing_mtr_on_debian_and_arch(self):
         for distro, tag, package in (("Debian", "apt", "mtr-tiny"), ("Archlinux", "pacman", "mtr")):
@@ -684,6 +710,8 @@ class DistributionTasks(unittest.TestCase):
                 calls = self.playbook(distro, tags="plasma", distribution_release=release, plasma_enabled=True)
                 tasks = {call["name"]: call for call in calls}
                 arch = distro == "Archlinux"
+                self.assertEqual("Preview the Plasma package changes on Ubuntu 24.04" in tasks, release == "noble")
+                self.assertNotIn("Replace legacy fuse only when it is the sole removal", tasks)
                 if arch:
                     install = tasks["Install the Plasma desktop with pacman"]
                     self.assertLess(calls.index(tasks["Upgrade installed pacman packages"]), calls.index(install))
@@ -697,6 +725,7 @@ class DistributionTasks(unittest.TestCase):
                     args = install["arguments"]
                     self.assertEqual(args["state"], "present")
                     self.assertFalse(args["install_recommends"])
+                    self.assertTrue(args["fail_on_autoremove"])
                     self.assertEqual(args["policy_rc_d"], 101)
                     self.assertTrue({"kde-plasma-desktop", "sddm", "xserver-xorg"}.issubset(args["name"]))
                     self.assertIn("kwin-wayland" if release == "resolute" else "kwin-x11", args["name"])
@@ -716,6 +745,34 @@ class DistributionTasks(unittest.TestCase):
                 self.assertEqual(values["Number"], "4")
                 self.assertEqual(values["TerminalService"], "kitty.desktop")
                 self.assertIn("JetBrainsMono Nerd Font", values["fixed"])
+
+    def test_noble_plasma_replaces_only_legacy_fuse(self):
+        swap = "Remv fuse [2.9.9-8.1build1]\nInst fuse3 (3.14.0-5build1 Ubuntu:24.04/noble [amd64])"
+        for plan, replace in ((swap, True), (swap + "\nRemv another-package [1]", False),
+                              ("Remv fuse [2.9.9]", False), ("Inst fuse3 (3.14.0)", False)):
+            with self.subTest(plan=plan):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook(tags="plasma", plasma_enabled=True, upgrade=False, plasma_plan=plan)
+                tasks = {call["name"]: call for call in calls}
+                preview = tasks["Preview the Plasma package changes on Ubuntu 24.04"]
+                desktop = tasks["Install the Plasma desktop with apt"]
+                self.assertEqual(preview["arguments"]["name"], desktop["arguments"]["name"])
+                self.assertTrue(desktop["arguments"]["fail_on_autoremove"])
+                migration = tasks.get("Replace legacy fuse only when it is the sole removal")
+                self.assertEqual(migration is not None, replace)
+                if replace:
+                    self.assertTrue(migration["become"])
+                    self.assertEqual(migration["arguments"]["name"], "fuse3")
+                    self.assertLess(calls.index(preview), calls.index(migration))
+                    self.assertLess(calls.index(migration), calls.index(desktop))
+
+    def test_noble_plasma_check_mode_previews_the_desktop_before_the_fuse_swap(self):
+        calls = self.playbook(tags="plasma", plasma_enabled=True, check_mode=True,
+                              plasma_plan="Remv fuse [2.9.9]\nInst fuse3 (3.14.0)")
+        names = [call["name"] for call in calls]
+        self.assertIn("Preview the Plasma package changes on Ubuntu 24.04", names)
+        self.assertIn("Replace legacy fuse only when it is the sole removal", names)
+        self.assertNotIn("Install the Plasma desktop with apt", names)
 
     def test_plasma_preserves_login_manager_and_can_skip_customization(self):
         for distro, manager in (("Debian", "/etc/X11/default-display-manager"),
