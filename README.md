@@ -70,10 +70,15 @@ Select Plasma at your next login. If there is no configured login manager,
 the playbook sets one up for the next boot. It leaves existing login managers,
 panels, shortcuts and monitor layouts alone.
 
-Plasma uses Dracula colors, Breeze widgets, double-click activation, four
-virtual desktops and an empty session at login. The full setup also sets
-Kitty as the default terminal and JetBrainsMono Nerd Font as the fixed-width
-font. It skips either preference if you exclude the tool or it is missing.
+Plasma includes Noto Color Emoji and uses Dracula colors, Breeze widgets,
+double-click activation, four virtual desktops and an empty session at login.
+The full setup also sets Kitty as the default terminal and JetBrainsMono
+Nerd Font as the fixed-width font. It skips either preference if you exclude
+the tool or it is missing.
+
+The full setup maps Starship icons in Kitty to JetBrainsMono Nerd Font Mono
+when available. Your text font and custom icon mappings take precedence.
+Running only `--tags plasma` leaves Kitty's configuration alone.
 
 Set `plasma_customize: false` in `~/.config/vm-setup/vars.yml` to install
 Plasma without managing your preferences. To change individual defaults,

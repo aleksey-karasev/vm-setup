@@ -24,6 +24,7 @@
           - kde-plasma-desktop
           - dbus-user-session
           - fonts-noto-core
+          - fonts-noto-color-emoji
           - kde-config-screenlocker
           - konsole
           - kscreen
@@ -89,7 +90,9 @@
         LC_ALL: C
       become: true
       vars:
-        missing_packages: "{{ ['plasma-meta', 'dolphin', 'konsole', 'noto-fonts'] | difference(plasma_installed.stdout_lines) }}"
+        missing_packages: >-
+          {{ ['plasma-meta', 'dolphin', 'konsole', 'noto-fonts', 'noto-fonts-emoji']
+             | difference(plasma_installed.stdout_lines) }}
       register: plasma_pacman
       changed_when: "'there is nothing to do' not in plasma_pacman.stdout"
       when:

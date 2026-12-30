@@ -8,7 +8,7 @@ fish_bin="$(command -v fish)"
 fish --version
 kitty --version
 kitty +runpy '
-import os, shlex, shutil
+import json, os, shlex, shutil, subprocess, tomllib, unicodedata
 from kitty.config import load_config
 from kitty.constants import config_dir
 
@@ -20,6 +20,22 @@ assert os.path.samefile(shell, shutil.which("fish")) and "--login" in args, opti
 assert options.background.as_sharp == "#282a36", options.background
 assert options.foreground.as_sharp == "#f8f8f2", options.foreground
 assert options.color4.as_sharp == "#bd93f9", options.color4
+
+# Check every private-use icon in the prompt against the installed face and Kitty maps.
+with open(os.path.expanduser("~/.config/starship.toml"), "rb") as config:
+    prompt = json.dumps(tomllib.load(config), ensure_ascii=False)
+icons = set()
+for char in prompt:
+    if unicodedata.category(char) == "Co":
+        icons.add(ord(char))
+assert icons, "No private-use icons found in the Starship config"
+for (start, end), family in options.symbol_map.items():
+    mapped = icons.intersection(range(start, end + 1))
+    if mapped:
+        pattern = family + ":charset=" + " ".join(f"{cp:x}" for cp in mapped)
+        assert subprocess.check_output(["fc-list", pattern, "family"]), pattern
+        icons -= mapped
+assert not icons, icons
 '
 
 test_bin="$(mktemp -d)"
@@ -55,4 +71,4 @@ test "$output" = 42
     bind \cr | string match -q "*fzf-history-widget*"; or exit 1
     z "$HOME"; and test "$PWD" = "$HOME"
 '
-echo "Dracula palettes, Fish CLI paths and bindings, and Bash script checks passed."
+echo "Dracula palettes, Starship icons, Fish CLI paths and bindings, and Bash script checks passed."

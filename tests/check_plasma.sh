@@ -22,5 +22,7 @@ test "$("$reader" --file kdeglobals --group General --key ColorScheme)" = VmSetu
 test "$("$reader" --file kdeglobals --group Colors:Window --key BackgroundNormal)" = 40,42,54
 test "$("$reader" --file kdeglobals --group General --key TerminalService)" = kitty.desktop
 test "$("$reader" --file kdeglobals --group General --key fixed | cut -d, -f1)" = "JetBrainsMono Nerd Font"
+# Starship uses the fairy emoji for Pixi environments.
+test -n "$(fc-list 'Noto Color Emoji:charset=1f9da' family)"
 test "$("$reader" --file kwinrc --group Desktops --key Number)" = 4
 echo "Plasma, Dracula colors and desktop preferences passed."

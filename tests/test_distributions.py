@@ -296,7 +296,7 @@ class DistributionTasks(unittest.TestCase):
             "        if self._task.name == 'Check for Kitty on the desktop':\n"
             "            return dict(changed=False, stat=dict(executable=True))\n"
             "        if argv and argv[0] == 'fc-list':\n"
-            "            return dict(changed=False, rc=0, stdout='JetBrainsMono Nerd Font')\n"
+            "            return dict(changed=False, rc=0, stdout=argv[1])\n"
             "        if self._task.args['module'] == 'ansible.builtin.tempfile':\n"
             "            return dict(changed=False, path=os.path.join(os.path.dirname(os.environ['TEST_LOG']), 'release-stage'))\n"
             "        if self._task.args['module'] == 'ansible.builtin.uri':\n"
@@ -471,7 +471,7 @@ class DistributionTasks(unittest.TestCase):
                                   ("Archlinux", "pacman", "ttf-jetbrains-mono")):
             with self.subTest(distro=distro):
                 self.log.unlink(missing_ok=True)
-                calls = self.playbook(distro, tags=f"{tag},shell")
+                calls = self.playbook(distro, tags=f"{tag},fonts,shell")
                 arguments = next(call["arguments"] for call in calls
                                  if call["name"] == f"Install {tag} packages")
                 packages = arguments["argv"][4:] if tag == "pacman" else arguments["name"]
@@ -482,6 +482,12 @@ class DistributionTasks(unittest.TestCase):
                 kitty_settings = next(call["arguments"]["block"] for call in calls
                                       if call["name"] == "Select the Kitty palette and shell")
                 self.assertIn("shell /usr/bin/fish --login", kitty_settings.splitlines())
+                probe = names.index("Look for the monospace Nerd Font for Kitty icons")
+                self.assertLess(names.index("Record the installed release"), probe)
+                self.assertEqual(calls[probe]["arguments"]["argv"], ["fc-list", "JetBrainsMono Nerd Font Mono", "family"])
+                icons = next(call for call in calls if call["name"] == "Map Starship icons in Kitty")
+                self.assertFalse(icons["become"])
+                self.assertEqual(icons["arguments"]["state"], "present")
                 self.assertIn("Enable fzf key bindings in bash", names)
                 self.assertIn("Enable zoxide in bash", names)
                 hook = next(call["arguments"] for call in calls if call["name"] == "Enable direnv in interactive bash")
@@ -722,7 +728,7 @@ class DistributionTasks(unittest.TestCase):
                     argv = install["arguments"]["argv"]
                     self.assertEqual(argv[:4], ["pacman", "-S", "--needed", "--noconfirm"])
                     # The recorder reports Konsole already installed.
-                    self.assertEqual(set(argv[4:]), {"plasma-meta", "dolphin", "noto-fonts"})
+                    self.assertEqual(set(argv[4:]), {"plasma-meta", "dolphin", "noto-fonts", "noto-fonts-emoji"})
                 else:
                     install = tasks["Install the Plasma desktop with apt"]
                     args = install["arguments"]
@@ -730,7 +736,8 @@ class DistributionTasks(unittest.TestCase):
                     self.assertFalse(args["install_recommends"])
                     self.assertTrue(args["fail_on_autoremove"])
                     self.assertEqual(args["policy_rc_d"], 101)
-                    self.assertTrue({"kde-plasma-desktop", "sddm", "xserver-xorg"}.issubset(args["name"]))
+                    self.assertTrue({"kde-plasma-desktop", "sddm", "xserver-xorg",
+                                     "fonts-noto-core", "fonts-noto-color-emoji"}.issubset(args["name"]))
                     self.assertIn("kwin-wayland" if release == "resolute" else "kwin-x11", args["name"])
                 self.assertTrue(install["become"])
                 login = tasks["Enable the login manager for the next boot"]
@@ -1080,32 +1087,41 @@ class LocalTaskFiles(unittest.TestCase):
         kitty = self.base / ".config/kitty"
         kitty.mkdir(mode=0o700, parents=True)
         config = kitty / "kitty.conf"
-        original = "scrollback_lines 13579\nshell /bin/bash\n"
+        original = "scrollback_lines 13579\nshell /bin/bash\nfont_family Custom Mono\nsymbol_map U+F418 Custom Icons\n"
         config.write_text(original)
         config.chmod(0o600)
-        options = dict(xdg_config_home=str(xdg), ansible_facts={"distribution": "Debian"},
+        fc_list = self.base / "fc-list"
+        fc_list.write_text('#!/bin/sh\nif [ -f "$0.installed" ]; then echo "$1"; fi\n')
+        fc_list.chmod(0o755)
+        options = dict(xdg_config_home=str(xdg), ansible_facts={"distribution": "Debian"}, nerd_fonts=["JetBrainsMono"],
                        pnpm_home=str(self.base / "pnpm"), local_bin=str(self.base / ".local/bin"),
-                       environment={"KITTY_CONFIG_DIRECTORY": ""})
+                       environment={"KITTY_CONFIG_DIRECTORY": "", "PATH": f"{self.base}:{os.environ['PATH']}"})
 
         self.playbook("terminal.yml", terminal_packages=["kitty"], **options)
         self.assertFalse((xdg / "fish").exists())
         self.assertTrue((kitty / "vm-setup-dracula.conf").is_file())
         self.assertNotIn("/bin/fish", config.read_text())
+        self.assertNotIn("JetBrainsMono Nerd Font Mono", config.read_text())
 
+        (self.base / "fc-list.installed").touch()
         self.playbook("terminal.yml", terminal_packages=["fish", "kitty"], **options)
         fish_config = xdg / "fish/conf.d/vm-setup.fish"
         self.assertNotIn("/snap/bin", fish_config.read_text())
         self.assertIn("/usr/local/cuda/bin /opt/cuda/bin", fish_config.read_text())
         self.assertIn("shell /usr/bin/fish --login", config.read_text())
+        self.assertLess(config.read_text().index("JetBrainsMono Nerd Font Mono"), config.read_text().index(original))
         rerun = self.playbook("terminal.yml", terminal_packages=["fish", "kitty"], **options)
         self.assertRegex(rerun, r"changed=0\s")
 
         options["ansible_facts"] = {"distribution": "Ubuntu"}
         self.playbook("terminal.yml", terminal_packages=["fish"], **options)
         self.assertIn("/snap/bin", fish_config.read_text())
+        self.assertIn("JetBrainsMono Nerd Font Mono", config.read_text())
 
+        options["nerd_fonts"] = []
         self.playbook("terminal.yml", terminal_packages=["kitty"], **options)
         self.assertIn(original, config.read_text())
+        self.assertNotIn("JetBrainsMono Nerd Font Mono", config.read_text())
         self.assertNotIn("/bin/fish", config.read_text())
         self.assertEqual(config.stat().st_mode & 0o777, 0o600)
         self.assertEqual(kitty.stat().st_mode & 0o777, 0o700)
