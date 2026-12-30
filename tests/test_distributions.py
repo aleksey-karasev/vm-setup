@@ -234,6 +234,7 @@ class Doctor(unittest.TestCase):
                 self.assertRegex(output, r"\[FAIL\] Python .*\buv\b")
                 self.assertIn("[FAIL] Node.js", output)
                 self.assertIn("nvcc", output)
+                self.assertNotIn("jetbrains-mono", output)
                 self.assertEqual("snap" in output, distro == "ubuntu")
                 self.assertEqual("kitty" in output, distro == "ubuntu")
                 self.assertEqual("pacman" in output, distro == "arch")
@@ -465,14 +466,16 @@ class DistributionTasks(unittest.TestCase):
                         self.assertEqual(call["environment"]["LC_ALL"], "C")
 
     def test_shell_tools_on_every_distribution(self):
-        for distro, tag in (("Ubuntu", "apt"), ("Debian", "apt"), ("Archlinux", "pacman")):
+        for distro, tag, font in (("Ubuntu", "apt", "fonts-jetbrains-mono"),
+                                  ("Debian", "apt", "fonts-jetbrains-mono"),
+                                  ("Archlinux", "pacman", "ttf-jetbrains-mono")):
             with self.subTest(distro=distro):
                 self.log.unlink(missing_ok=True)
                 calls = self.playbook(distro, tags=f"{tag},shell")
                 arguments = next(call["arguments"] for call in calls
                                  if call["name"] == f"Install {tag} packages")
                 packages = arguments["argv"][4:] if tag == "pacman" else arguments["name"]
-                self.assertTrue({"fish", "kitty", "fzf", "zoxide", "direnv"}.issubset(packages))
+                self.assertTrue({"fish", "kitty", font, "fzf", "zoxide", "direnv"}.issubset(packages))
                 names = [call["name"] for call in calls]
                 self.assertIn("Install Fish paths and interactive integrations", names)
                 self.assertIn("Select the Kitty palette and shell", names)
@@ -564,7 +567,7 @@ class DistributionTasks(unittest.TestCase):
                 self.assertNotIn(package, packages)
 
     def test_debian_packages_respect_apt_exclusions(self):
-        excluded = ["chromium", "btop", "procs"]
+        excluded = ["chromium", "btop", "procs", "fonts-jetbrains-mono"]
         calls = self.playbook("Debian", tags="apt", apt_packages_exclude=excluded)
         packages = next(call["arguments"]["name"] for call in calls
                         if call["name"] == "Install apt packages")
