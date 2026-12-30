@@ -84,6 +84,8 @@ HISTFILE="$history_file" bash -ic true 2>/dev/null
 check bash -ic 'declare -F __fzf_history__'
 check bash -ic 'declare -F z && declare -F zi'
 check bash -ic 'declare -F _direnv_hook'
-echo "+ fc-list | grep 'JetBrainsMono Nerd Font'"
-fc-list | grep 'JetBrainsMono Nerd Font' >/dev/null
+for family in 'JetBrains Mono' 'JetBrainsMono Nerd Font'; do
+  echo "+ fc-list '$family' family"
+  test -n "$(fc-list "$family" family)"
+done
 echo "All checks passed."

@@ -23,6 +23,7 @@ PACKAGE_COMMANDS = {
     "drawio-desktop": "drawio",
     "fail2ban": "fail2ban-client",
     "fd-find": "fd",
+    "fonts-jetbrains-mono": "",
     "git-delta": "delta",
     "golang-go": "go",
     "graphviz": "dot",
@@ -44,6 +45,7 @@ PACKAGE_COMMANDS = {
     "texlive-full": "pdflatex",
     "texlive-lang": "",
     "texlive-meta": "pdflatex",
+    "ttf-jetbrains-mono": "",
 }
 
 

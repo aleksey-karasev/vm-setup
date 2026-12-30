@@ -15,6 +15,7 @@ apt_packages:
   - eza
   - fish
   - kitty
+  - fonts-jetbrains-mono
   - fzf
   - zoxide
   - direnv
@@ -73,6 +74,7 @@ pacman_packages:
   - eza
   - fish
   - kitty
+  - ttf-jetbrains-mono
   - fzf
   - zoxide
   - direnv
