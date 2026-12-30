@@ -183,7 +183,7 @@ class Doctor(unittest.TestCase):
         stub.chmod(0o755)
         for tool in ("sudo", "apt-get", "pacman", "ansible-pull", "git", "curl", "rg", "fd",
                      "drawio", "dust", "uv", "python3.12", "hf", "httpx2", "pnpm", "node",
-                     "gh", "docker", "rtk", "rclone", "duckdb", "lazydocker", "lazygit",
+                     "gh", "docker", "rtk", "rclone", "speedtest", "duckdb", "lazydocker", "lazygit",
                      "yq", "actionlint", "dive", "watchexec", "starship"):
             (self.bin / tool).symlink_to(stub)
 
@@ -228,11 +228,13 @@ class Doctor(unittest.TestCase):
         self.settings.write_text("nvidia_enabled: true\npacman_packages_exclude: [kitty]\n")
         (self.bin / "uv").unlink()
         (self.bin / "node").unlink()
+        (self.bin / "speedtest").unlink()
         for distro in ("ubuntu", "arch"):
             with self.subTest(distro=distro):
                 output = self.doctor(distro, status=1)
                 self.assertRegex(output, r"\[FAIL\] Python .*\buv\b")
                 self.assertIn("[FAIL] Node.js", output)
+                self.assertIn("[FAIL] CLI tools — missing speedtest", output)
                 self.assertIn("nvcc", output)
                 self.assertNotIn("jetbrains-mono", output)
                 self.assertEqual("snap" in output, distro == "ubuntu")
@@ -340,6 +342,9 @@ class DistributionTasks(unittest.TestCase):
             "            return dict(changed=False, rc=0 if os.environ['TEST_LAZYGIT_INSTALLED'] == '1' else 1)\n"
             "        if isinstance(arguments, str) and arguments.endswith('/yq --version'):\n"
             "            return dict(changed=False, rc=0 if os.environ['TEST_YQ_INSTALLED'] == '1' else 1, stdout='yq version')\n"
+            "        if arguments == 'speedtest --version':\n"
+            "            output = os.environ['TEST_SPEEDTEST_OUTPUT']\n"
+            "            return dict(changed=False, rc=0 if output else 127, stdout=output)\n"
             "        if argv and argv[0].endswith('/lazydocker') and argv[1:] == ['--version']:\n"
             "            version = os.environ['TEST_LAZYDOCKER_VERSION']\n"
             "            return dict(changed=False, rc=0 if version else 127, stdout=f'Version: {version}\\nBuildSource: binaryRelease')\n"
@@ -387,7 +392,7 @@ class DistributionTasks(unittest.TestCase):
                  architecture="x86_64", failure_message=None,
                  docker_status=0, docker_daemon=None, drawio_status="", dust_version="",
                  lazygit_installed=True, lazydocker_version="", yq_installed=True, mtr_installed=False,
-                 rustup_installed=False, release_installed=("actionlint", "dive"),
+                 rustup_installed=False, release_installed=("actionlint", "dive"), speedtest_output="",
                  starship_version="", watchexec_version="", rtk_version="", rtk_edition="", empty_font_response=False,
                  gather_facts=False, distribution_release="noble", check_mode=False, login_manager="",
                  plasma_plan="", fastfetch_key=FASTFETCH_KEY, **variables):
@@ -422,6 +427,7 @@ class DistributionTasks(unittest.TestCase):
                      TEST_DRAWIO_STATUS=drawio_status, TEST_DUST_VERSION=dust_version,
                      TEST_LAZYGIT_INSTALLED="1" if lazygit_installed else "0",
                      TEST_LAZYDOCKER_VERSION=lazydocker_version,
+                     TEST_SPEEDTEST_OUTPUT=speedtest_output,
                      TEST_STARSHIP_VERSION=starship_version,
                      TEST_WATCHEXEC_VERSION=watchexec_version,
                      RTK_VERSION=rtk_version, RTK_EDITION=rtk_edition,
@@ -850,6 +856,52 @@ class DistributionTasks(unittest.TestCase):
         names = [call["name"] for call in calls]
         self.assertNotIn("Register the NVIDIA runtime with Docker", names)
         self.assertNotIn("Check whether Docker is running", names)
+
+    def test_ookla_speedtest_linux_archives(self):
+        systems = [("Ubuntu", "x86_64", "x86_64"), ("Debian", "aarch64", "aarch64"),
+                   ("Archlinux", "x86_64", "x86_64"), ("Ubuntu", "arm64", "aarch64"),
+                   ("Debian", "i686", "i386"), ("Debian", "armv6l", "armel"),
+                   ("Debian", "armv7l", "armhf")]
+        for distro, architecture, target in systems:
+            with self.subTest(distro=distro, architecture=architecture):
+                self.log.unlink(missing_ok=True)
+                calls = {call["name"]: call for call in self.playbook(
+                    distro, tags="speedtest", architecture=architecture, upgrade=False)}
+                self.assertEqual(calls["Check installed Ookla Speedtest"]["arguments"], "speedtest --version")
+                download = calls["Download and verify the Ookla Speedtest archive"]
+                self.assertFalse(download["become"])
+                self.assertEqual(download["arguments"]["url"],
+                                 f"https://install.speedtest.net/app/cli/ookla-speedtest-1.3.0-linux-{target}.tgz")
+                self.assertRegex(download["arguments"]["checksum"], r"^sha256:[0-9a-f]{64}$")
+                install = calls["Install the Ookla Speedtest binary"]
+                self.assertFalse(install["become"])
+                self.assertEqual(install["arguments"]["src"], download["arguments"]["dest"])
+                self.assertEqual(install["arguments"]["dest"], str(self.base / "home/.local/bin"))
+                self.assertEqual(install["arguments"]["include"], ["speedtest"])
+                self.assertEqual(install["arguments"]["mode"], "0755")
+
+    def test_ookla_speedtest_upgrade_policy(self):
+        for output, upgrade, download in (
+            ("Speedtest by Ookla 1.3.0.102 (bcc05cbb15) Linux/x86_64-linux-musl", True, False),
+            ("Speedtest by Ookla 1.4.0", True, False),
+            ("Speedtest by Ookla 1.2.0.84", True, True),
+            ("Speedtest by Ookla 1.2.0.84", False, False),
+            ("speedtest-cli 2.1.3", False, True),
+        ):
+            with self.subTest(output=output, upgrade=upgrade):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook(tags="speedtest", speedtest_output=output, upgrade=upgrade)
+                names = [call["name"] for call in calls]
+                self.assertEqual("Download and verify the Ookla Speedtest archive" in names, download)
+                self.assertEqual("Install the Ookla Speedtest binary" in names, download)
+
+    def test_ookla_speedtest_skips_download_in_check_mode_and_on_unsupported_architectures(self):
+        calls = self.playbook(tags="speedtest", check_mode=True)
+        self.assertFalse(any(call["module"].endswith((".get_url", ".unarchive")) for call in calls))
+        self.log.unlink()
+        calls = self.playbook(tags="speedtest", architecture="ppc64le", success=False,
+                              failure_message="No Ookla Speedtest release for ppc64le.")
+        self.assertFalse(any(call["module"].endswith((".get_url", ".unarchive")) for call in calls))
 
     def test_lazygit_linux_releases_on_every_distribution(self):
         for distro in ("Ubuntu", "Debian", "Archlinux"):

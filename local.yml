@@ -217,6 +217,10 @@
             tool_ok_rc: [0, 3]
           tags: [rclone]
 
+        - name: Ookla Speedtest
+          ansible.builtin.import_tasks: tasks/speedtest.yml
+          tags: [speedtest]
+
         - name: DuckDB
           ansible.builtin.import_tasks: tasks/tool.yml
           vars:

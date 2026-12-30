@@ -99,7 +99,7 @@ def command_groups(distro, settings):
     yield "Python", ["uv"] + [f"python{version}" for version in settings["uv_python_versions"]]
     yield "uv tools", [tool.split()[0].partition("[")[0] for tool in settings["uv_tools"]]
     yield "Node.js", ["pnpm", "node"]
-    yield "CLI tools", ["gh", "docker", "rtk", "rclone", "duckdb", "lazydocker", "lazygit",
+    yield "CLI tools", ["gh", "docker", "rtk", "rclone", "speedtest", "duckdb", "lazydocker", "lazygit",
                         "yq", "actionlint", "dive", "watchexec", "starship"]
     is_wsl = settings.get("is_wsl", "microsoft" in platform.release().lower())
     if enabled(settings["plasma_enabled"]) and not enabled(is_wsl):
