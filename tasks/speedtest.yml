@@ -1,0 +1,70 @@
+---
+- name: Check installed Ookla Speedtest
+  ansible.builtin.command: speedtest --version
+  register: speedtest_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install or update Ookla Speedtest
+  vars:
+    # Linux archives from https://www.speedtest.net/apps/cli
+    speedtest_version: "1.3.0"
+    speedtest_arch: >-
+      {{ {'amd64': 'x86_64', 'arm64': 'aarch64', 'i686': 'i386',
+          'armv6l': 'armel', 'armv7l': 'armhf', 'armv8l': 'armhf'}
+         .get(ansible_facts['architecture'], ansible_facts['architecture']) }}
+    speedtest_sha256:
+      x86_64: e0ab79b62393c1d8950ac35cbf49385544b7bc515b6d2c354475dbccca055a7d
+      aarch64: ef97c6f3c3717744e71ea986452599251c2f66105b84186fe7a364ebcb2279a6
+      i386: 97356b34b36f81a0bb943c199c138dc58f7b030dc7c5d0251ef7ef44c1e4b1a7
+      armel: 674354a1a2dbb52a5d4d91391307ab03a4956ba1b7cb8bd822631ae228b8d364
+      armhf: bc184230c0597b5c6c29c92d8087f517064697ee002d529143d6a65ed6fb373c
+    # The unrelated Python speedtest-cli also provides a speedtest command.
+    speedtest_current: >-
+      {{ speedtest_installed.stdout | regex_findall('^Speedtest by Ookla ([0-9.]+)') | first | default('') }}
+  when:
+    - not ansible_check_mode
+    - >-
+      speedtest_installed.rc != 0 or speedtest_current == ''
+      or (upgrade | bool and speedtest_current is version(speedtest_version, '<'))
+  block:
+    - name: Check the Ookla Speedtest architecture
+      ansible.builtin.assert:
+        that: speedtest_arch in speedtest_sha256
+        fail_msg: "No Ookla Speedtest release for {{ ansible_facts['architecture'] }}."
+        quiet: true
+
+    - name: Create a temporary file for Ookla Speedtest
+      ansible.builtin.tempfile:
+        suffix: .tgz
+      register: speedtest_archive
+      changed_when: false
+
+    - name: Download and verify the Ookla Speedtest archive
+      ansible.builtin.get_url:
+        url: "https://install.speedtest.net/app/cli/ookla-speedtest-{{ speedtest_version }}-linux-{{ speedtest_arch }}.tgz"
+        checksum: "sha256:{{ speedtest_sha256[speedtest_arch] }}"
+        dest: "{{ speedtest_archive.path }}"
+        mode: "0600"
+        timeout: 30
+      register: speedtest_download
+      until: speedtest_download is succeeded
+      retries: 3
+      delay: 5
+      changed_when: false
+
+    - name: Install the Ookla Speedtest binary
+      ansible.builtin.unarchive:
+        src: "{{ speedtest_archive.path }}"
+        dest: "{{ local_bin }}"
+        remote_src: true
+        include: [speedtest]
+        mode: "0755"
+  always:
+    - name: Remove the temporary Ookla Speedtest archive
+      ansible.builtin.file:
+        path: "{{ speedtest_archive.path }}"
+        state: absent
+      when: speedtest_archive.path is defined
+      changed_when: false

@@ -44,3 +44,23 @@
           shell /usr/bin/fish --login
           {% endif %}
         create: true
+
+    - name: Look for the monospace Nerd Font for Kitty icons
+      ansible.builtin.command:
+        argv: [fc-list, "JetBrainsMono Nerd Font Mono", family]
+      register: kitty_icon_font
+      changed_when: false
+      when: "'JetBrainsMono' in nerd_fonts"
+
+    # Other fonts use these private code points for unrelated glyphs. Put
+    # defaults first so the user's own symbol_map directives take precedence.
+    - name: Map Starship icons in Kitty
+      ansible.builtin.blockinfile:
+        path: "{{ kitty_config_dir }}/kitty.conf"
+        marker: "# {mark} Starship icons (managed by vm-setup)"
+        insertbefore: BOF
+        state: "{{ 'present' if kitty_icon_font.stdout | default('') else 'absent' }}"
+        block: |
+          symbol_map U+E0B0-U+E0B7,U+E200-U+E2A9,U+E5FA-U+E6B7,U+E700-U+E8EF JetBrainsMono Nerd Font Mono
+          symbol_map U+F000-U+F2FF,U+F300-U+F381,U+F400-U+F533,U+F0001-U+F1AF0 JetBrainsMono Nerd Font Mono
+      when: not ansible_check_mode

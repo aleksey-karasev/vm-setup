@@ -124,6 +124,11 @@
           register: rustup_binary
           tags: [apt, pacman]
 
+        # Kitty checks for the installed icon font during native package setup.
+        - name: Nerd Fonts
+          ansible.builtin.import_tasks: tasks/nerd_fonts.yml
+          tags: [fonts]
+
         - name: Apt packages
           ansible.builtin.import_tasks: tasks/apt.yml
           when: ansible_facts['os_family'] == 'Debian'
@@ -212,6 +217,10 @@
             tool_ok_rc: [0, 3]
           tags: [rclone]
 
+        - name: Ookla Speedtest
+          ansible.builtin.import_tasks: tasks/speedtest.yml
+          tags: [speedtest]
+
         - name: DuckDB
           ansible.builtin.import_tasks: tasks/tool.yml
           vars:
@@ -274,10 +283,6 @@
         - name: Starship prompt
           ansible.builtin.import_tasks: tasks/starship.yml
           tags: [starship]
-
-        - name: Nerd Fonts
-          ansible.builtin.import_tasks: tasks/nerd_fonts.yml
-          tags: [fonts]
 
         - name: KDE Plasma desktop
           ansible.builtin.import_tasks: tasks/plasma.yml

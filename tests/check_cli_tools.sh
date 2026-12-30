@@ -27,6 +27,7 @@ command -v ufw
 mtr --version
 fail2ban-client --version
 netstat -rn >/dev/null
+speedtest --version | grep -q '^Speedtest by Ookla '
 
 git -c init.defaultBranch=main init --quiet "$test_directory/git"
 test -z "$(git -C "$test_directory/git" status --porcelain)"
