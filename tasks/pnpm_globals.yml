@@ -1,15 +1,18 @@
 ---
+- name: List global pnpm package names before update
+  ansible.builtin.command:
+    argv: ["{{ pnpm_home }}/bin/pnpm", list, --global, --json, --depth, "0"]
+  register: pnpm_global_roots_before
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - upgrade | bool or pnpm_global_packages | length > 0
+
 - name: Upgrade global pnpm packages
   when:
     - upgrade | bool
     - not ansible_check_mode
   block:
-    - name: List global pnpm package names before update
-      ansible.builtin.command:
-        argv: ["{{ pnpm_home }}/bin/pnpm", list, --global, --json, --depth, "0"]
-      register: pnpm_global_roots_before
-      changed_when: false
-
     - name: Read each global pnpm dependency tree before update
       ansible.builtin.command:
         argv:
@@ -69,3 +72,15 @@
         (pnpm_globals_after.results | map(attribute='stdout') | map('from_json') |
          flatten | map(attribute='dependencies', default={}) |
          map('to_json', sort_keys=true) | sort | list)
+
+- name: Install missing global pnpm packages
+  ansible.builtin.command:
+    argv: "{{ [pnpm_home ~ '/bin/pnpm', 'add', '-g'] + missing_packages }}"
+  vars:
+    roots: "{{ pnpm_global_roots_after if upgrade | bool else pnpm_global_roots_before }}"
+    installed_packages: "{{ roots.stdout | from_json | map(attribute='dependencies', default={}) | combine | list }}"
+    missing_packages: "{{ pnpm_global_packages | difference(installed_packages) | sort }}"
+  when:
+    - not ansible_check_mode
+    - pnpm_global_packages | length > 0
+    - missing_packages | length > 0

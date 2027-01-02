@@ -1,0 +1,14 @@
+---
+- name: Install or update Taplo with Cargo
+  ansible.builtin.import_tasks: tool.yml
+  vars:
+    tool_name: taplo
+    tool_bin: "{{ (cargo_home ~ '/bin/taplo') | quote }}"
+    tool_install: cargo install --locked --root {{ cargo_home | quote }} taplo-cli
+
+# Switch the old uv link only after the Cargo binary passes its version check.
+- name: Expose Cargo's Taplo on PATH
+  ansible.builtin.file:
+    src: "{{ cargo_home }}/bin/taplo"
+    dest: "{{ local_bin }}/taplo"
+    state: link

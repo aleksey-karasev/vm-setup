@@ -34,6 +34,12 @@ test -z "$(git -C "$test_directory/git" status --porcelain)"
 test "$(sqlite3 "$test_directory/data.sqlite" \
   'CREATE TABLE numbers (value INTEGER); INSERT INTO numbers VALUES (20), (22); SELECT SUM(value) FROM numbers;')" = 42
 
+test "$(command -v taplo)" -ef "${CARGO_HOME:-$HOME/.cargo}/bin/taplo"
+test "$(printf 'answer=42\n' | taplo format -)" = "answer = 42"
+printf 'const answer: number = 42;\nconsole.log(answer);\n' >"$test_directory/answer.ts"
+tsc --noEmit "$test_directory/answer.ts"
+test "$(tsx "$test_directory/answer.ts")" = 42
+
 cat >"$test_directory/justfile" <<'EOF'
 sum left right:
     @echo $(({{left}} + {{right}}))

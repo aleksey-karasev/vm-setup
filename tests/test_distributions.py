@@ -182,7 +182,7 @@ class Doctor(unittest.TestCase):
         stub.write_text('#!/bin/sh\necho "$0" >> "$HOME/calls"\nexit 99\n')
         stub.chmod(0o755)
         for tool in ("sudo", "apt-get", "pacman", "ansible-pull", "git", "curl", "rg", "fd",
-                     "drawio", "dust", "uv", "python3.12", "hf", "httpx2", "pnpm", "node",
+                     "drawio", "dust", "uv", "python3.12", "hf", "httpx2", "pnpm", "node", "tsx", "tsc",
                      "gh", "docker", "rtk", "rclone", "speedtest", "duckdb", "lazydocker", "lazygit",
                      "yq", "actionlint", "dive", "watchexec", "starship"):
             (self.bin / tool).symlink_to(stub)
@@ -240,6 +240,21 @@ class Doctor(unittest.TestCase):
                 self.assertEqual("snap" in output, distro == "ubuntu")
                 self.assertEqual("kitty" in output, distro == "ubuntu")
                 self.assertEqual("pacman" in output, distro == "arch")
+
+    def test_cargo_and_pnpm_commands_follow_package_selection(self):
+        (self.bin / "tsx").unlink()
+        (self.bin / "tsc").unlink()
+        for distro, exclude in (("debian", "apt_packages_exclude: [cargo]"),
+                                ("arch", "pacman_packages_exclude: [rust]")):
+            with self.subTest(distro=distro):
+                self.settings.write_text("uv_tools: []\n")
+                output = self.doctor(distro, status=1)
+                self.assertIn("[FAIL] Cargo tools — missing taplo", output)
+                self.assertIn("[FAIL] Node.js — missing tsc, tsx", output)
+                self.settings.write_text(f"{exclude}\npnpm_global_packages: []\n")
+                output = self.doctor(distro, status=1)
+                self.assertNotIn("taplo", output)
+                self.assertIn("[OK] Node.js", output)
 
     def test_doctor_rejects_setup_flags_without_saving_them(self):
         self.assertIn("vm-setup doctor", self.doctor("ubuntu", "--help"))
@@ -601,7 +616,7 @@ class DistributionTasks(unittest.TestCase):
                 self.assertTrue(rust_packages.isdisjoint(packages), packages)
 
     def test_default_uv_tools_on_every_distribution(self):
-        excluded_packages = {"fastapi", "polars", "polars-cli", "typer", "uvicorn", "visidata"}
+        excluded_packages = {"fastapi", "polars", "polars-cli", "taplo", "typer", "uvicorn", "visidata"}
         for distro in ("Ubuntu", "Debian", "Archlinux"):
             with self.subTest(distro=distro):
                 self.log.unlink(missing_ok=True)
@@ -612,6 +627,32 @@ class DistributionTasks(unittest.TestCase):
                 self.assertIn(f"{self.base}/home/.local/bin/uv tool install ansible-lint --python 3.13", installs)
                 packages = {shlex.split(command)[3].partition("[")[0] for command in installs}
                 self.assertEqual(packages & excluded_packages, set())
+
+    def test_cargo_and_pnpm_tools_on_every_distribution(self):
+        cargo_home = self.base / "home/.cargo"
+        pnpm = self.base / "home/.local/share/pnpm/bin/pnpm"
+        for distro in ("Ubuntu", "Debian", "Archlinux"):
+            with self.subTest(distro=distro):
+                self.log.unlink(missing_ok=True)
+                calls = {call["name"]: call for call in self.playbook(
+                    distro, tags="cargo,pnpm", cargo_home=str(cargo_home))}
+                install = calls["Install or update taplo"]
+                self.assertFalse(install["become"])
+                self.assertIn(f"cargo install --locked --root {cargo_home} taplo-cli", install["arguments"]["cmd"])
+                link = calls["Expose Cargo's Taplo on PATH"]["arguments"]
+                self.assertEqual(link["src"], str(cargo_home / "bin/taplo"))
+                self.assertEqual(link["dest"], str(self.base / "home/.local/bin/taplo"))
+                add = calls["Install missing global pnpm packages"]
+                self.assertFalse(add["become"])
+                self.assertEqual(add["arguments"]["argv"], [str(pnpm), "add", "-g", "tsx", "typescript"])
+
+    def test_cargo_tools_respect_rust_exclusions(self):
+        for distro, exclusions in (("Debian", {"apt_packages_exclude": ["cargo"]}),
+                                   ("Archlinux", {"pacman_packages_exclude": ["rust"]})):
+            with self.subTest(distro=distro):
+                self.log.unlink(missing_ok=True)
+                calls = self.playbook(distro, tags="cargo", **exclusions)
+                self.assertNotIn("Check installed taplo", [call["name"] for call in calls])
 
     def test_package_and_snap_routing(self):
         for distro in ("Ubuntu", "Debian", "Archlinux"):
@@ -1131,6 +1172,33 @@ class LocalTaskFiles(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
+
+    def test_taplo_switches_the_uv_link_and_repeats_cleanly(self):
+        local_bin = self.base / ".local/bin"
+        cargo_home = self.base / "cargo home"
+        local_bin.mkdir(parents=True)
+        (cargo_home / "bin").mkdir(parents=True)
+        old = self.base / "uv-taplo"
+        old.write_text("#!/bin/sh\necho taplo 0.9.3\n")
+        old.chmod(0o755)
+        link = local_bin / "taplo"
+        link.symlink_to(old)
+        cargo = self.base / "cargo"
+        cargo.write_text('#!/bin/sh\ncp "$HOME/build" "$CARGO_HOME/bin/taplo"\n')
+        cargo.chmod(0o755)
+        build = self.base / "build"
+        build.write_text("#!/bin/sh\necho taplo 0.10.0\n")
+        build.chmod(0o755)
+        options = dict(local_bin=str(local_bin), cargo_home=str(cargo_home),
+                       environment={"HOME": str(self.base), "CARGO_HOME": str(cargo_home),
+                                    "PATH": f"{self.base}:{os.environ['PATH']}"})
+        self.assertRegex(self.playbook("cargo.yml", upgrade=True, **options), r"changed=2\s")
+        self.assertEqual(link.resolve(), cargo_home / "bin/taplo")
+        self.assertIn("0.9.3", old.read_text())
+        self.assertRegex(self.playbook("cargo.yml", upgrade=True, **options), r"changed=0\s")
+        build.write_text("#!/bin/sh\necho taplo 0.11.0\n")
+        self.assertRegex(self.playbook("cargo.yml", upgrade=False, **options), r"changed=0\s")
+        self.assertRegex(self.playbook("cargo.yml", upgrade=True, **options), r"changed=1\s")
 
     def test_terminal_settings_preserve_user_config_and_respect_package_selection(self):
         for directory in ("files", "templates"):

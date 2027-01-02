@@ -21,7 +21,7 @@ for py in 3.9 3.10 3.11 3.12 3.13 3.14; do
 done
 
 for tool in ruff ty pytest cookiecutter pre-commit crewai llmfit mlflow httpx2 hf \
-            ipython marimo mkdocs whisper rip taplo yt-dlp markitdown; do
+            ipython marimo mkdocs whisper rip yt-dlp markitdown; do
   check "$tool" --help
 done
 check jupyter lab --version
