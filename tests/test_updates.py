@@ -61,6 +61,7 @@ class GlobalUpdates(unittest.TestCase):
                     "gather_facts": False,
                     "vars": {
                         "pnpm_home": str(self.home),
+                        "pnpm_global_packages": [],
                         "upgrade": True,
                         "ansible_python_interpreter": sys.executable,
                     },
@@ -179,7 +180,7 @@ class GlobalUpdates(unittest.TestCase):
                 if path in tarballs:
                     payload = tarballs[path]
                 else:
-                    name = path.lstrip("/")
+                    name = path.lstrip("/").removesuffix("/latest")
                     if name not in available:
                         self.send_error(404)
                         return
@@ -193,9 +194,10 @@ class GlobalUpdates(unittest.TestCase):
                                 "shasum": hashlib.sha1(tarballs[tarball]).hexdigest(),
                             },
                         )
-                    payload = json.dumps({
+                    latest = available[name][-1]
+                    payload = json.dumps(versions[latest] if path.endswith("/latest") else {
                         "name": name,
-                        "dist-tags": {"latest": available[name][-1]},
+                        "dist-tags": {"latest": latest},
                         "versions": versions,
                     }).encode()
                 self.send_response(200)
@@ -225,6 +227,20 @@ class GlobalUpdates(unittest.TestCase):
     def install(self, package):
         result = run(str(self.home / "bin/pnpm"), "add", "-g", package, env=self.env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_install_only_missing_globals_without_upgrading(self):
+        self.registry([
+            {"name": "tsx", "version": version, "bin": {"tsx": "cli.js"}}
+            for version in ("1.0.0", "1.0.1")
+        ] + [{"name": "typescript", "version": "1.0.0", "bin": {"tsc": "cli.js"}}],
+            {"tsx": ["1.0.0", "1.0.1"], "typescript": ["1.0.0"]})
+        self.install("tsx@1.0.0")
+        args = ("-e", json.dumps({"pnpm_global_packages": ["tsx", "typescript"], "upgrade": False}))
+        self.playbook(*args, changed=1)
+        for command in ("tsx", "tsc"):
+            result = run(str(self.home / "bin" / command), env=self.env)
+            self.assertEqual(result.stdout.strip(), "1.0.0", result.stderr)
+        self.playbook(*args)
 
     def exercise_update(self, multiple=False, transitive=False):
         fixture = "vm-setup-fixture"

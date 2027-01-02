@@ -187,7 +187,19 @@
           ansible.builtin.import_tasks: tasks/uv.yml
           tags: [uv]
 
-        - name: Pnpm and Node.js
+        - name: Taplo via Cargo
+          ansible.builtin.import_tasks: tasks/cargo.yml
+          vars:
+            cargo_home: "{{ lookup('ansible.builtin.env', 'CARGO_HOME') or (home ~ '/.cargo') }}"
+          when:
+            - not ansible_check_mode
+            - >-
+              ('rust' in selected_pacman_packages if ansible_facts['os_family'] == 'Archlinux'
+               else 'cargo' in selected_apt_packages)
+            - upgrade | bool or (local_bin ~ '/taplo') is not file
+          tags: [cargo, taplo]
+
+        - name: Pnpm, Node.js and global packages
           ansible.builtin.import_tasks: tasks/pnpm.yml
           tags: [pnpm, node]
 

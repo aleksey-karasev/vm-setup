@@ -137,11 +137,12 @@ uv_tools:
   - mkdocs
   - openai-whisper
   - streamrip --python 3.13
-  - taplo
   - yt-dlp
   - markitdown
   # Use a managed Python with wheels for Harlequin's native dependencies.
   - harlequin --python 3.13
+
+pnpm_global_packages: [tsx, typescript]
 
 nerd_fonts:
   - JetBrainsMono

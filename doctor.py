@@ -46,6 +46,7 @@ PACKAGE_COMMANDS = {
     "texlive-lang": "",
     "texlive-meta": "pdflatex",
     "ttf-jetbrains-mono": "",
+    "typescript": "tsc",
 }
 
 
@@ -81,7 +82,8 @@ def enabled(value):
 def command_groups(distro, settings):
     yield "Setup", ["vm-setup", "ansible-pull", "git", "curl"]
     if distro == "arch":
-        yield "pacman", set(settings["pacman_packages"]) - set(settings["pacman_packages_exclude"])
+        packages = set(settings["pacman_packages"]) - set(settings["pacman_packages_exclude"])
+        yield "pacman", packages
     else:
         packages = set(settings["apt_packages"])
         if distro == "debian":
@@ -89,7 +91,8 @@ def command_groups(distro, settings):
             yield "Debian tools", ["drawio", "dust"]
         if settings["chromium_source"] == "apt":
             packages.add("chromium")
-        yield "apt", packages - set(settings["apt_packages_exclude"])
+        packages.difference_update(settings["apt_packages_exclude"])
+        yield "apt", packages
         if distro == "ubuntu":
             snaps = set(settings["snap_packages"])
             if settings["chromium_source"] == "snap":
@@ -98,7 +101,9 @@ def command_groups(distro, settings):
 
     yield "Python", ["uv"] + [f"python{version}" for version in settings["uv_python_versions"]]
     yield "uv tools", [tool.split()[0].partition("[")[0] for tool in settings["uv_tools"]]
-    yield "Node.js", ["pnpm", "node"]
+    if ("rust" if distro == "arch" else "cargo") in packages:
+        yield "Cargo tools", ["taplo"]
+    yield "Node.js", ["pnpm", "node"] + settings["pnpm_global_packages"]
     yield "CLI tools", ["gh", "docker", "rtk", "rclone", "speedtest", "duckdb", "lazydocker", "lazygit",
                         "yq", "actionlint", "dive", "watchexec", "starship"]
     is_wsl = settings.get("is_wsl", "microsoft" in platform.release().lower())
